@@ -43,24 +43,52 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
 )
 
-# Add sources to executable
+# Build role selection: CONTROLLER (CubeSat) or GROUND_STATION
+set(CUBESAT_ROLE "CONTROLLER" CACHE STRING "Build role: CONTROLLER or GROUND_STATION")
+set_property(CACHE CUBESAT_ROLE PROPERTY STRINGS CONTROLLER GROUND_STATION)
+
+if(NOT CUBESAT_ROLE STREQUAL "CONTROLLER" AND NOT CUBESAT_ROLE STREQUAL "GROUND_STATION")
+    message(FATAL_ERROR "Invalid CUBESAT_ROLE='${CUBESAT_ROLE}'. Expected CONTROLLER or GROUND_STATION.")
+endif()
+message(STATUS "CubeSat build role: ${CUBESAT_ROLE}")
+
+# Add sources and include paths
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    Controller/Src/controller.cpp
+    communications/Src/CubeSatLink.cpp
+    communications/Src/CubeSatLink_uart.cpp
 )
 
-# Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    Controller/Inc
+    communications/Inc
 )
+
+if(CUBESAT_ROLE STREQUAL "GROUND_STATION")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        GroundStation/Src/ground_station.cpp
+        GroundStation/Src/gs_comms_task.cpp
+    )
+    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+        GroundStation/Inc
+    )
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        CUBESAT_ROLE_GROUND_STATION=1
+    )
+else()
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        Controller/Src/controller.cpp
+        Controller/Src/comms_task.cpp
+    )
+    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+        Controller/Inc
+    )
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        CUBESAT_ROLE_CONTROLLER=1
+    )
+endif()
 
 # Keep the application policy here, outside regenerated toolchain files.
 target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
-)
-
-# Add project symbols (macros)
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined symbols
 )
 
 # Remove wrong libob.a library dependency when using cpp files

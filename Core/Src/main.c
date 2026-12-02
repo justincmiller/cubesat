@@ -24,7 +24,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#ifdef CUBESAT_ROLE_GROUND_STATION
+#include "gs_comms_task.h"
+#else
+#include "comms_task.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -57,7 +61,6 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
 /* USER CODE END 0 */
 
 /**
@@ -90,12 +93,13 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART2_UART_Init();
+  MX_USART6_UART_Init();
+  
+  /* Init scheduler */
+  osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
-
-  /* Init scheduler */
-  osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
   MX_FREERTOS_Init();
 
   /* Start scheduler */
@@ -161,7 +165,23 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+#ifdef CUBESAT_ROLE_GROUND_STATION
+  GsCommsTask_OnUartRxCplt(huart);
+#else
+  CommsTask_OnUartRxCplt(huart);
+#endif
+}
 
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+#ifdef CUBESAT_ROLE_GROUND_STATION
+  GsCommsTask_OnUartError(huart);
+#else
+  CommsTask_OnUartError(huart);
+#endif
+}
 /* USER CODE END 4 */
 
 /**
