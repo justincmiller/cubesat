@@ -3,7 +3,7 @@
 ## Project
 ECED 4402 ground-based CubeSat prototype for solar tracking. Target STM32F411RE Nucleo, STM32 HAL and FreeRTOS. Prioritize a reliable, demonstrable implementation over flight-grade features or premature optimization.
 
-Read [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) before changing system behaviour, hardware interfaces, RTOS architecture or requirements. It defines the three operating modes, hardware mapping and demonstration verification matrix.
+Read [docs/project.md](docs/project.md) before changing system behaviour, hardware interfaces, RTOS architecture or requirements. It defines the three operating modes, hardware mapping and demonstration verification matrix.
 
 ## Repository and build
 - Application: `Controller/Src/` and `Controller/Inc/`; keep generated `Core/` code in C11 and application code in ISO C++23.

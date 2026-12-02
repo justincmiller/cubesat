@@ -6,12 +6,12 @@ This is a ground-based classroom prototype, not an operational spacecraft. The b
 
 ## 1. Current firmware baseline
 
-Reference: `justincmiller/cubesat`, `main`, inspected 2 December 2026. The following describes committed source, not verified on-target operation.
+The following describes the firmware source. On-target verification is pending.
 
-- `Controller/Src/controller.cpp`: a native FreeRTOS LED-toggle task, priority 24, stack depth 256 words, approximately 500 ms delay. Replace or repurpose this bring-up task as appropriate.
+- `Controller/Src/controller.cpp` runs a native FreeRTOS LED-toggle task at priority 24 with a 500 ms period. The task uses 256 stack words by default and 384 when IMU bring-up adds USART2 diagnostics.
 - `Controller/Inc/controller.h`: C-compatible `Controller_Init()` declaration. `Core/Src/freertos.c` calls it inside `MX_FREERTOS_Init()`; `main.c` calls `osKernelInitialize()`, `MX_FREERTOS_Init()`, then `osKernelStart()`.
 - CMake target `cubesat-rtos`; C11 generated code and C++23 application code; Debug/Release Ninja presets, ARM GNU hard-float Cortex-M4 toolchain, no C++ exceptions or RTTI. Output normally `build/Debug/cubesat-rtos.elf`.
-- Generated peripheral initialization currently includes GPIO and USART2 only. ADC, I2C1, USART1 and actuator PWM still require configuration and bring-up. TIM11 is the HAL timebase; preserve it. USART2 is available for the existing debug interface; do not confuse it with the planned ESP32 USART1 link.
+- CubeMX initializes GPIO, USART2 and I2C1. ADC, USART1 and actuator PWM still require configuration and bring-up. TIM11 provides the HAL timebase. The IMU bring-up uses USART2 for diagnostics. The planned ESP32 link uses USART1.
 - `Core/Inc/FreeRTOSConfig.h`: FreeRTOS 10.3.1 configuration, 1 kHz tick, preemption enabled, 56 priorities, heap_4 with 32 KiB heap, static and dynamic allocation supported, timers enabled (priority 2), stack-overflow checking level 2, malloc-failure hook and stack high-water API enabled. NVIC library syscall threshold is 5 (numerically lower IRQ priorities must not call RTOS APIs). Existing fault hooks are empty; `Error_Handler()` disables interrupts and loops, but does not explicitly make actuator outputs safe. Correct before powered actuator tests. Verify floating-point context handling against the bundled ARM_CM4F port before relying on floating-point control across tasks.
 
 Source links: [CMakeLists.txt](https://github.com/justincmiller/cubesat/blob/main/CMakeLists.txt), [CMakePresets.json](https://github.com/justincmiller/cubesat/blob/main/CMakePresets.json), [controller.cpp](https://github.com/justincmiller/cubesat/blob/main/Controller/Src/controller.cpp), [freertos.c](https://github.com/justincmiller/cubesat/blob/main/Core/Src/freertos.c), [main.c](https://github.com/justincmiller/cubesat/blob/main/Core/Src/main.c), [FreeRTOSConfig.h](https://github.com/justincmiller/cubesat/blob/main/Core/Inc/FreeRTOSConfig.h).
@@ -108,3 +108,30 @@ Allow the remaining 2 minutes for transitions or retests. Record actual measurem
 Open items: actual hardware assembly and pin verification; ESP32 protocol/UI and activation semantics; calibrated LDR geometry/thresholds, IMU axes/bias and servo travel; wheel speed sensing and safe saturation strategy; actual current consumption; quantitative timing and alignment acceptance thresholds. Do not invent final values or replace this list with assumptions that these items are complete.
 
 Project references: `ECED4402_CubeSat_Design_Context_2026-11-29.md`, `CubeSat_Nucleo_Shield.pdf` rev. 0.1, `CubeSat_BOM.xlsx`, and the bundled FreeRTOS/HAL source. Hardware references are available in the project materials; they are not assumed to be committed to the firmware repository. The older crane project and 2024/25 call are not authoritative for CubeSat-specific deliverables; use the team's confirmed requirements above.
+
+## 8. MPU-9250 bring-up with MotionDriver 6.12
+
+This optional sensor build supports IMU feedback for FR-06 and FR-08 and a freshness check for a future FR-10 consumer. The sensor task runs independently of mode selection during bench bring-up. The verification matrix still requires demonstration evidence.
+
+Point CMake to the `core/driver/eMPL` directory from the STM32F4 example in a local MotionDriver 6.12 package. The directory contains `inv_mpu.c`, `inv_mpu.h`, `inv_mpu_dmp_motion_driver.c`, `inv_mpu_dmp_motion_driver.h`, `dmpKey.h` and `dmpmap.h`. Keep the package and its license outside tracked project files. The port builds the vendor driver as C11 and supplies STM32 HAL and FreeRTOS hooks from C++23. The DMP image comes from the vendor driver's C source. Six-axis operation uses the MPU-9250's MPU-6500 motion core with the compass disabled and needs only the driver layer. [InvenSense developer hub](https://www.invensense.tdk.com/en-us/developers) · [MotionDriver 6.12 porting guide](https://usermanual.wiki/Document/App20Note20320Motion20Driver2061220Porting20Guide.1249348393.pdf)
+
+The Debug and Release cross-builds were checked with the modm-io MotionDriver 6.12 reference. Its driver directory is `eMD/driver/eMPL`. [Reference revision](https://github.com/modm-io/Invensense-eMD/tree/30cb6f81a4cf619909a5e4ba68171e086c82f961)
+
+```powershell
+$emd = 'C:/path/to/motion_driver_6.12/arm/STM32F4_MD6/Projects/eMD6/core/driver/eMPL'
+cmake --preset Release -B build/imu-dmp-release "-DCUBESAT_MOTION_DRIVER_DIR:PATH=$emd" -DCUBESAT_IMU_DMP=ON
+cmake --build build/imu-dmp-release
+
+cmake --preset Release -B build/imu-raw-release "-DCUBESAT_MOTION_DRIVER_DIR:PATH=$emd" -DCUBESAT_IMU_DMP=OFF
+cmake --build build/imu-raw-release
+```
+
+The two output directories each contain `cubesat-rtos.elf`. A preset configured with an empty `CUBESAT_MOTION_DRIVER_DIR` builds the LED bring-up without starting the IMU task.
+
+- I2C1 runs at 400 kHz on PB8/PB9 with external pull-ups to 3.3 V. PC6 takes the MPU's active-high data-ready pulse at EXTI priority 5. Check the module's power, pull-ups, INT wiring and common ground. The driver probes addresses `0x68` and `0x69` for an MPU-9250 `WHO_AM_I` of `0x71`. [MPU-9250 register map](https://invensense.tdk.com/wp-content/uploads/2015/02/RM-MPU-9250A-00-v1.6.pdf)
+- The sensor task owns I2C1 and the legacy driver's global state. It uses 384 stack words at priority 26 and sleeps on a direct notification carrying the latest PC6 interrupt time. It services up to four FIFO packets per wake and publishes the newest complete packet to a static, single-slot queue. `imu::ReadLatest()` rejects frames aged 60 ms or more from the interrupt, including across tick wraparound. Missing interrupts, excessive backlog, bad packets or I2C errors clear the queue and trigger reinitialization after one second. The HAL uses bounded synchronous I2C transfers. Confirm stack margin and task timing on hardware.
+- Both builds target 50 FIFO frames per second and publish accelerometer and raw gyro counts in sensor axes. The DMP build also publishes a WXYZ quaternion in signed Q30 and enables the DMP's stationary gyro bias calibration for fusion. The raw gyro counts still need a measured zero-rate bias and a verified body-axis mapping for control. At the configured full scales, 16,384 counts represent 1 g and nominally 16.4 counts represent 1 deg/s. The six-axis quaternion estimates tilt and relative orientation. Yaw can drift without an external reference.
+
+Open the Nucleo's USART2 virtual COM port at 115200 baud, 8N1. The heartbeat task prints the latest frame every 500 ms with a frame sequence, data-ready timestamp, accelerometer and gyro counts, and quaternion fields. The raw build prints zeros in the quaternion fields. With the board still, check for about 25 new frames per line, an acceleration magnitude near 1 g, near-zero gyro rates and a DMP quaternion norm near one after dividing each component by `2^30`. Rotate by a known angle to check axes and sign. Keep actuator power disconnected and interrupt IMU data to confirm `IMU waiting for a fresh frame` appears and valid samples resume when the connection returns.
+
+For the performance decision, compare both builds at the same 50 Hz output rate. Measure STM32 time spent servicing frames, data-ready-to-publication latency, frame losses, and stationary drift over the same motion and temperature conditions. For an orientation comparison, include the cost of the intended host fusion algorithm in the raw build measurement. A raw FIFO frame carries 12 bytes and the DMP frame carries 32. The DMP offloads quaternion fusion while adding I2C traffic. Yaw damping can use the bias-corrected gyro rate directly, and LDR balance provides the solar pointing reference.
