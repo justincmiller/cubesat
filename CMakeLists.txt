@@ -55,6 +55,7 @@ message(STATUS "CubeSat build role: ${CUBESAT_ROLE}")
 # Add sources and include paths
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     communications/Src/CubeSatLink.cpp
+    communications/Src/ActuatorDiagnostics.cpp
     communications/Src/CubeSatLink_uart.cpp
 )
 
@@ -75,6 +76,11 @@ if(CUBESAT_ROLE STREQUAL "GROUND_STATION")
     )
 else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        Controller/Src/PanelControl.cpp
+        Controller/Src/Actuators.cpp
+        Controller/Src/ActuatorConfig.cpp
+        Controller/Src/PanelDriver.cpp
+        Controller/Src/panel_task.cpp
         Controller/Src/WheelDriver.cpp
         Controller/Src/WheelControl.cpp
         Controller/Src/wheel_task.cpp

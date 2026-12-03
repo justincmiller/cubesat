@@ -60,6 +60,15 @@ StaticQueue_t gTelemMailboxCb{};
 alignas(cubeSatLink::TelemetryPayload)
     std::uint8_t gTelemMailboxStorage[sizeof(cubeSatLink::TelemetryPayload)]{};
 
+struct Reply {
+    cubeSatLink::MsgType type{};
+    std::array<std::uint8_t, cubeSatLink::actuatorStatusLength> bytes{};
+};
+constexpr unsigned replyQueueLength = 8;
+StaticQueue_t replyQueueControl{};
+std::uint8_t replyQueueStorage[replyQueueLength * sizeof(Reply)]{};
+QueueHandle_t replyQueue{};
+
 /**
  * @brief Atomic backing counters exposed via commsTask::getStats().
  */
@@ -161,6 +170,23 @@ void waitAndDrainIncoming(TickType_t waitTicks) {
     }
 }
 
+void serviceReplies() {
+    Reply reply{};
+    for (unsigned i = 0; i < 4 && xQueueReceive(replyQueue, &reply, 0) == pdTRUE; ++i) {
+        bool sent = false;
+        if (reply.type == cubeSatLink::MsgType::ActuatorStatus) {
+            cubeSatLink::ActuatorStatusPayload payload{};
+            std::copy_n(reply.bytes.begin(), payload.size(), payload.begin());
+            sent = sendTracked(reply.type, payload);
+        } else {
+            cubeSatLink::CommandResultPayload payload{reply.bytes[0], reply.bytes[1]};
+            sent = sendTracked(reply.type, payload);
+        }
+        if (sent) gStats.txOk.fetch_add(1U, std::memory_order_relaxed);
+        else gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    }
+}
+
 // Publish a new mode promptly and keep listening for wake commands between standby reports.
 TickType_t serviceTelemetry(TickType_t& lastTxTicks, std::optional<std::uint8_t>& lastMode) {
     cubeSatLink::TelemetryPayload snapshot{};
@@ -203,6 +229,7 @@ void runCommsTask(void*) {
     std::optional<std::uint8_t> lastMode;
 
     for (;;) {
+        serviceReplies();
         waitAndDrainIncoming(serviceTelemetry(lastTx, lastMode));
     }
 }
@@ -229,6 +256,23 @@ bool publishTelemetry(const cubeSatLink::TelemetryPayload& telem) noexcept {
     }
     // xQueueOverwrite always succeeds on a length-1 queue and never blocks.
     return xQueueOverwrite(gTelemMailbox, &telem) == pdPASS;
+}
+
+bool publishActuatorStatus(const cubeSatLink::ActuatorStatusPayload& status) noexcept {
+    if (!replyQueue) return false;
+    Reply reply{cubeSatLink::MsgType::ActuatorStatus, status};
+    const bool queued = xQueueSend(replyQueue, &reply, 0) == pdTRUE;
+    if (!queued) gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    return queued;
+}
+bool publishCommandResult(std::uint8_t commandId, bool accepted) noexcept {
+    if (!replyQueue) return false;
+    Reply reply{}; reply.type = cubeSatLink::MsgType::CommandResult;
+    reply.bytes[0] = commandId;
+    reply.bytes[1] = static_cast<std::uint8_t>(accepted ? cubeSatLink::Result::Accepted : cubeSatLink::Result::Rejected);
+    const bool queued = xQueueSend(replyQueue, &reply, 0) == pdTRUE;
+    if (!queued) gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    return queued;
 }
 
 Stats getStats() noexcept {
@@ -265,6 +309,8 @@ extern "C" void CommsTask_Init(void) {
         &gCmdQueueCb
     );
 
+    replyQueue = xQueueCreateStatic(replyQueueLength, sizeof(Reply), replyQueueStorage, &replyQueueControl);
+
     gTelemMailbox = xQueueCreateStatic(
         1U,
         sizeof(cubeSatLink::TelemetryPayload),
@@ -272,7 +318,7 @@ extern "C" void CommsTask_Init(void) {
         &gTelemMailboxCb
     );
 
-    if (gCmdQueue == nullptr || gTelemMailbox == nullptr) {
+    if (gCmdQueue == nullptr || gTelemMailbox == nullptr || replyQueue == nullptr) {
         Error_Handler();
     }
 

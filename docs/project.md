@@ -8,12 +8,12 @@ This is a ground-based classroom prototype, not an operational spacecraft. The b
 
 The following describes the firmware source. On-target verification is pending.
 
-- `Controller/Src/controller_task.cpp` runs the controller task at priority 24 with a 100 ms command and telemetry snapshot period. The task owns the `Controller` mode state and processes up to 16 queued commands per cycle. It toggles LD2 every second during idle link operation and reports optional IMU diagnostics every 500 ms. The task uses 256 stack words by default and 384 when IMU bring-up adds USART2 diagnostics.
+- `Controller/Src/controller_task.cpp` runs the controller task at priority 24 with a 100 ms command and telemetry snapshot period. The task owns the `Controller` mode state and processes up to 16 queued commands per cycle. It toggles LD2 every second during idle link operation and reports optional IMU diagnostics every 500 ms. The task uses 384 stack words by default and 512 when IMU bring-up adds USART2 diagnostics; section 15 adds actuator snapshots and supervisor commands.
 - `Controller/Inc/controller_task.h` declares the C-compatible `Controller_Init()` function. `Core/Src/freertos.c` calls it inside `MX_FREERTOS_Init()`. `main.c` calls `osKernelInitialize()`, `MX_FREERTOS_Init()`, then `osKernelStart()`. `Controller/Inc/Controller.hpp` declares the C++ class.
 - CMake target `cubesat-rtos`; C11 generated code and C++23 application code; Debug, Release and GroundStation Ninja presets, ARM GNU hard-float Cortex-M4 toolchain, no C++ exceptions or RTTI. Output normally `build/Debug/cubesat-rtos.elf`.
-- CubeMX initializes GPIO, USART2, I2C1 and USART1. TIM11 provides the HAL timebase. USART2 is the controller IMU diagnostic port or the ground station console, depending on the build. ADC1 light acquisition is implemented (section 10); on-target ADC verification, servo PWM implementation and actuator bring-up remain pending. Wheel PWM is implemented in section 12.
-- Both roles use cubeSatLink on USART1 (PA9 TX, PA10 RX, 115200 baud, 8N1, no hardware flow control, IRQ priority 5). This is also the intended ESP32 interface. For a two-Nucleo bench test, build the second board with the GroundStation preset, cross TX and RX, and connect ground. The link-test controller accepts mode commands and returns simulated telemetry as a step towards FR-01, FR-05 and FR-09. Manual yaw is connected to the wheel task (section 13); servo control, automatic tracking, ESP32 integration and on-target verification remain pending.
-- `Core/Inc/FreeRTOSConfig.h`: FreeRTOS 10.3.1 configuration, 1 kHz tick, preemption enabled, 56 priorities, heap_4 with 32 KiB heap, static and dynamic allocation supported, timers enabled (priority 2), stack-overflow checking level 2, malloc-failure hook and stack high-water API enabled. NVIC library syscall threshold is 5 (numerically lower IRQ priorities must not call RTOS APIs). Wheel outputs are disabled by the fatal-error paths described in section 12. Servo safety and on-target fault-path verification remain pending. Verify floating-point context handling against the bundled ARM_CM4F port before relying on floating-point control across tasks.
+- CubeMX initializes GPIO, USART2, I2C1 and USART1. TIM11 provides the HAL timebase. USART2 is the controller IMU diagnostic port or the ground station console, depending on the build. ADC1 light acquisition is implemented (section 10), wheel PWM in section 12, and manual panel PWM/control in section 14. On-target peripheral verification and actuator bring-up remain pending.
+- Both roles use cubeSatLink on USART1 (PA9 TX, PA10 RX, 115200 baud, 8N1, no hardware flow control, IRQ priority 5). This is also the intended ESP32 interface. For a two-Nucleo bench test, build the second board with the GroundStation preset, cross TX and RX, and connect ground. Mode commands, manual yaw and manual panel targets are connected to the application tasks (sections 13/14). Front LDR telemetry is acquired; pitch/roll retain legacy simulated values, yaw is zero and bus voltage is a placeholder. Automatic tracking, ESP32 integration and on-target verification remain pending.
+- `Core/Inc/FreeRTOSConfig.h`: FreeRTOS 10.3.1 configuration, 1 kHz tick, preemption enabled, 56 priorities, heap_4 with 32 KiB heap, static and dynamic allocation supported, timers enabled (priority 2), stack-overflow checking level 2, malloc-failure hook and stack high-water API enabled. NVIC library syscall threshold is 5 (numerically lower IRQ priorities must not call RTOS APIs). Fatal-error paths disable wheel and panel PWM outputs (sections 12/14); mechanical panel safety and on-target fault-path verification remain pending. Verify floating-point context handling against the bundled ARM_CM4F port before relying on floating-point control across tasks.
 
 Source links: [CMakeLists.txt](https://github.com/justincmiller/cubesat/blob/main/CMakeLists.txt), [CMakePresets.json](https://github.com/justincmiller/cubesat/blob/main/CMakePresets.json), [controller_task.cpp](../Controller/Src/controller_task.cpp), [freertos.c](https://github.com/justincmiller/cubesat/blob/main/Core/Src/freertos.c), [main.c](https://github.com/justincmiller/cubesat/blob/main/Core/Src/main.c), [FreeRTOSConfig.h](https://github.com/justincmiller/cubesat/blob/main/Core/Inc/FreeRTOSConfig.h).
 
@@ -52,7 +52,7 @@ Sleep initially means application-level standby, not STM32 STOP/STANDBY. Do not 
 ### Implemented bench mode handling
 
 - **Sleep and wake (FR-01, FR-04, FR-05, FR-09).** The controller starts in Hibernation, which implements Sleep on the bench. The ground-station commands are `mode 0` for Safe, `mode 1` for Auto, `mode 2` for Manual and `mode 3` for Hibernation. cubeSatLink answers Ping in every mode. The nominal telemetry interval is 1 s in Hibernation and Safe and 200 ms in Manual and Auto. The optional IMU bring-up task and USART2 diagnostics still run independently for bench testing.
-- **Panel manual command lifetime (FR-01 through FR-04, FR-10).** Wait for Manual to appear in telemetry before sending `ctrl <arg0> <arg1>`. A `ManualCtrl` command must be decoded after entry into Manual. Real mode changes clear the simulated pitch and roll setpoints. The provisional command timeout is 500 ms from decode and the controller checks expiry on each 100 ms cycle. The values remain simulated fields pending calibrated actuator limits and drivers.
+- **Panel manual command lifetime (FR-01 through FR-04, FR-10).** Wait for Manual telemetry before sending `panel left <degrees>` or `panel right <degrees>` (section 14). Each panel has an independent 500 ms request lifetime from decode. Mode changes cancel pending movements; expiry stops advancing PWM targets and retains the last commanded position. `ctrl <arg0> <arg1>` retains legacy simulated pitch/roll behavior and does not drive servos.
 - **Automatic selection (FR-01, FR-06 through FR-09).** The controller reports Automatic mode as Auto in telemetry and rejects manual commands in that mode. Light acquisition, tracking, and panel positioning require the LDR and actuator integration. Auto currently produces no tracking requests. ManualYaw in Manual can request wheel output (section 13).
 
 ## 4. Proposed FreeRTOS architecture
@@ -181,7 +181,7 @@ The default policy is command-driven, staggered actuator operation, per user dir
 
 `PowerBudget` owns allocation policy and `power_guard` serializes task calls. Startup/Sleep permission is still off; Manual/Auto allow fresh requests. `requestStart(load)` returns Granted, Waiting (another activity or settling gap), or Denied (invalid configuration, permission, duplicate lease, or fault). `tryStart` remains a Boolean convenience. In the pure policy `confirmStopped(load, nowMs)` records release time; the task wrapper supplies HAL milliseconds. Only confirm after commanding verified disabled/holding outputs. Duplicate confirmations do not restart the gap. Status exposes policy and activity masks; `currentEstimateValid` is false in default staggered mode and `reservedMa == 0` means no estimate is available, not zero consumption.
 
-The wheel task retains a Waiting request and tries at its regular 20 ms cycle until a slot is available, the original request expires, or mode/fault/emergency cancels it. Waiting does not reset its timestamp. Other future actuator owners must use the same API and their own bounded pending-request lifetime. Allocation is first successful request after release/gap; there is no FIFO or guaranteed fairness across owners. Servo drivers remain unimplemented, so physical servo staggering takes effect when they use this shared scheduler.
+The wheel task retains a Waiting request and tries at its regular 20 ms cycle until a slot is available, the original request expires, or mode/fault/emergency cancels it. Waiting does not reset its timestamp. The panel task now uses separate LeftServo/RightServo slots and independent bounded pending requests (section 14). Allocation is first successful request after release/gap; there is no FIFO or guaranteed fairness across task owners. Physical servo settling and holding current remain unverified.
 
 Each granted activity has a provisional 1000 ms maximum continuous duration by default. The existing timeout latch, retained reservations until confirmed stopped, Safe mode propagation and explicit recovery remain. Updating wheel requests cannot renew a running activity deadline. These timeouts and the 100 ms gap are proposed parameters, not measured electrical or mechanical limits. The gap is between activities, not proof of wheel standstill or zero servo holding current.
 
@@ -234,7 +234,7 @@ The backend assumes PC7 drives active-high DRV8833 nSLEEP and PB6/PB10 drive the
 4. Nonzero targets ramp from the last applied duty. Reversal ramps to zero and holds drive disabled for the configured interval before ramping in the opposite electrical direction. The driver independently rejects a direct or premature reversal. A zero request, expiry, inhibited permission or fault disables immediately, bypassing ramp-down. Expiry is checked at the 20 ms task cadence; measured timing and scheduler latency remain to be established. Freshness and reversal timing use unsigned subtraction across millisecond wrap.
 5. The task acquires a wheel power reservation before the first nonzero output and checks continuation each cycle. Replacing a request while driving cannot renew the power-activity deadline. A zero interval disables output before releasing the reservation. A Waiting result retains the fresh request for automatic admission after another load/gap completes; a Denied result discards it. A revoked reservation also disables drive and discards the request; a power timeout is latched as a wheel fault. The supervisor reports Safe within its next 100 ms cycle on a wheel/power fault. These periods are proposed software bounds, not measured worst-case stop times.
 6. `emergencyDisable()` immediately disables drive and latches an Emergency fault under the same exclusion as task output writes. It clears pending/current requests, preventing a preempted task or rapid permission change from restarting old motion. It is task-only; fatal exception paths use the separate non-returning C kill. Neither API claims the wheel is physically stationary.
-7. `getStatus()` returns a synchronized copy: state, hardware readiness, commanded duty, generation, fault reason, power denial and command expiry. Data is available locally; the wire payload is unchanged. `clearFault()` is supervisor-only and requires permission off, zero commanded output, and no power fault. Clear the power fault explicitly first where needed. Clearing faults does not enable permission or replay requests. No remote recovery command has been introduced.
+7. `getStatus()` returns a synchronized copy: state, hardware readiness, commanded duty, generation, fault reason, power denial and command expiry. The legacy telemetry payload is unchanged; section 15 adds an explicit actuator diagnostic reply. `clearFault()` is supervisor-only and requires permission off, zero commanded output, and no power fault. Clear the power fault explicitly first where needed. Clearing faults does not enable permission or replay requests. Section 15 adds supervisor-mediated remote recovery in Safe.
 
 ### Software and bench verification
 
@@ -286,3 +286,115 @@ g++ -std=c++23 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -Itests/co
 ```
 
 No board was flashed and no hardware motion, current or timing tests were performed.
+
+
+## 14. Manual panel control
+
+Implemented software support for FR-03 (independent panel targets), FR-04/05 (cancel and wake), and FR-10 (freshness, bounded outputs and activity timeout). All demonstration results remain Not tested. No hardware was flashed or measured for this implementation.
+
+### Commands and API
+
+After `mode 2`, wait for Manual telemetry, then use `panel left 20` or `panel right -15`. Console angles are signed integer degrees relative to calibrated neutral, provisionally -45 through +45. `panel left 0` commands neutral; zero is a position, not a stop command. The new cubeSatLink `ManualPanel` ID is 0x14, `arg0` is 0 for left or 1 for right, and `arg1` is signed centidegrees. Existing IDs, packet layout and telemetry interpretation are unchanged; `ManualCtrl`/`ctrl` still updates only simulated pitch/roll. Panel status is available locally through `getStatus` and through the separate diagnostic reply in section 15; legacy telemetry is unchanged.
+
+`panel_task.h` exposes `panels::init(config)`, `submit(Request)`, `setPermission(enabled, modeGeneration)`, `getStatus(panel)`, `emergencyDisable()` and `clearFault()`. A Request contains panel, targetAngleCdeg, issuedAtMs, validForMs and modeGeneration. Calls are task-only; submit is nonblocking and success means accepted, not physically reached. The supervisor supplies mode generations. Controller::readManualPanel returns the original decode timestamp/lifetime; forwarding never renews them. Each panel has a latest-target mailbox protected by the same critical section as permission and final output writes. No dynamic allocation is used. Expired, future, out-of-range, wrong-generation, duplicate and older commands are rejected. Mode transitions discard pending targets; repeated Manual does not renew a lifetime. Calibration bounds are checked again at the actuator boundary.
+
+### Ownership and provisional parameters
+
+- `PanelControl` is pure command, calibration and ramp logic; `PanelDriver` owns the TIM3 hardware interface; the single static panel task is the only normal PWM writer. Priority 24, 256 stack words, 20 ms `vTaskDelayUntil` cadence while permitted or settling. It blocks on notification when inhibited and no settling reservation remains. Mode notifications are emitted only when permission/generation changes.
+- PA6/TIM3_CH1 and PA7/TIM3_CH2 use AF2 at 50 Hz, with an expected 84 MHz APB1 timer clock, prescaler 83 and ARR 19999. TIM3 is exclusively application-owned. TIM2/TIM4 wheel ownership and TIM11 timebase are unchanged. The .ioc and GPIO code reserve panel pins as low outputs with pull-downs at boot; runtime setup switches each pin to AF only for its first permitted command. No PWM starts on initialization or permission alone. Timer configuration uses HAL before scheduler startup; final PWM writes are bounded register operations. Enabling a channel never issues a shared-counter update/reset that could disturb the other channel's holding pulse.
+- Default calibration is -4500/0/+4500 centidegrees to 1000/1500/2000 microseconds, with the right panel reversed. Each channel supports asymmetric endpoints and its own neutral pulse. These are proposed values and mounting assumptions, not measurements. Accepted configuration is constrained to 500..2500 microseconds with strictly ordered pulse endpoints and angles spanning zero. The manual protocol envelope remains +/-4500 centidegrees, even if driver configuration permits wider travel.
+- The first output has no measured or previously commanded position. It sends the requested calibrated pulse directly under a power slot; it does not assume the panel starts at neutral or claim a bounded initial mechanical speed. Later targets advance by at most 200 centidegrees per 20 ms cycle. Request lifetime is at most 500 ms from decode. Long ramps require fresh commands; commands must not keep one activity running beyond the shared provisional 1000 ms deadline.
+- Each move acquires LeftServo or RightServo before changing/enabling PWM. The default policy excludes wheel and other panel movement. At the final PWM change, retain the slot for a provisional 200 ms settling interval before confirming holding and releasing it; the shared 100 ms gap follows release. Round-robin panel consideration does not guarantee fairness against the higher-priority wheel task. Servo holding current is a standing load, not covered by a movement slot.
+
+### Cancellation and fault behavior
+
+Normal expiry or mode change cancels pending target advancement and retains the last PWM pulse. A moving channel retains its slot until the settling interval after its last PWM change has elapsed, including across rapid Sleep/wake transitions. Inhibited tasks continue only as needed to drain this reservation, then block. Unstarted channels remain inactive. Retaining PWM may draw current and cannot establish physical stationarity, successful arrival, or a safe Sleep posture without mechanical verification. This implementation does not claim FR-04 passed.
+
+Emergency disable, driver failure and power faults disable both panel channels and latch a fault. The controller enters Safe on its next 100 ms cycle. `clearFault()` requires permission off, no panel reservations, hardware readiness, and no power fault; clear the power fault explicitly first if needed. Recovery never restores old pulses or requests. Section 15 adds a supervisor-mediated `recover` command in Safe. Register-only `Panel_DisableOutputs()` is called alongside the wheel kill at early startup, Error_Handler, NMI/HardFault/MemManage/BusFault/UsageFault and FreeRTOS failure hooks. PWM disable drives PA6/PA7 low, but may remove holding torque: it is not servo power isolation or a guarantee against panel falling. It is distinct from the normal hold-last cancellation policy.
+
+Status reports Disabled/Ready/Waiting/Moving/Holding/Fault, target and commanded centidegrees, PWM-active state, hardware readiness, generation, expiry, power denial and fault. Moving includes the assumed settling interval. Holding means command progression and settling time have completed, not measured position. No panel feedback sensor exists.
+
+### Verification and bench checklist
+
+Software verification on 3 December 2026: Debug, Release and GroundStation builds passed. All eleven host executables passed with warnings treated as errors: panel control/protocol, panel task/power integration, panel driver registers, controller modes, manual yaw/protocol, wheel control, wheel task/power integration, wheel driver registers, power policy, light processing and ground-station console. No board was flashed and no physical motion, current, PWM timing or RTOS latency results are claimed.
+
+Host tests cover pure calibration and mirrored mapping, bounds, mode gating, independent lifetimes, ordering, wraparound, protocol round-trip, ramp/hold behavior, power-slot waiting/gaps, expiry while waiting, mode cancellation with retained settling reservation, emergency/no-replay recovery, non-renewing activity deadlines and driver failure. Register-stub tests inspect timer settings, inactive startup, channel mapping, no frame reset when enabling a second channel, clock/configuration rejection and fatal disable. These tests do not simulate real PWM waveforms, preemption or mechanical response.
+
+Before powered movement, scope PA6/PA7 through reset and mode selection to confirm inactive startup, then verify 50 Hz pulses and individual channel enable using an unloaded/secured assembly. Establish actual neutral, endpoint pulses, mounting directions and panel travel limits. Check each servo independently before shared-wheel operation; measure required settling time and holding current. Demonstrate wheel/left/right staggering, waiting expiry, normal hold on timeout/Sleep, fresh-command wake and fault disable/recovery. Verify the panel cannot fall dangerously when PWM is removed. Record task stack margin, command latency and fault latency under UART/ADC/IMU load. Fix calibrated acceptance thresholds and record evidence against FR-03/04/05/10 before marking any result passed.
+
+Host commands (from repository root):
+
+```powershell
+g++ -std=c++23 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -IController/Inc -Icommunications/Inc tests/panel_control.cpp Controller/Src/PanelControl.cpp Controller/Src/Controller.cpp communications/Src/CubeSatLink.cpp -o build/panel_control_tests.exe
+./build/panel_control_tests.exe
+
+g++ -std=c++23 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -Itests/wheel_stubs -IController/Inc -Icommunications/Inc tests/panel_task.cpp Controller/Src/PanelControl.cpp Controller/Src/PowerBudget.cpp Controller/Src/power_guard.cpp Controller/Src/Controller.cpp -o build/panel_task_tests.exe
+./build/panel_task_tests.exe
+
+g++ -std=c++23 -Wall -Wextra -Werror -static-libstdc++ -static-libgcc -Itests/panel_driver_stubs -IController/Inc -ICore/Inc tests/panel_driver.cpp Controller/Src/PanelDriver.cpp Controller/Src/PanelControl.cpp -o build/panel_driver_tests.exe
+./build/panel_driver_tests.exe
+```
+
+
+## 15. Actuator commissioning configuration, status and supervisor commands
+
+Software support for FR-01/02/03 (mode-controlled manual motion), FR-04/05 (cancellation and fresh wake), FR-09 (reported actuator state) and FR-10 (command cancellation, fault reporting and explicit recovery). Demonstration acceptance criteria and matrix results are unchanged: all entries remain Not tested. No calibration measurements have been supplied or invented.
+
+### Configuration and ownership
+
+`Controller/Src/ActuatorConfig.cpp` implements `actuators::calibratedConfig()`. It is the central firmware startup configuration for wheel limits/reversal/ramp/request lifetime, both panel pulse/angle mappings and directions, panel ramp/settling/request lifetime, and the shared staggered power policy/activity deadlines/gap. `Controller_Init()` passes it to the existing driver/task initialization APIs before the existing scheduler starts. The function name identifies the intended calibration source; its present values are explicitly PROVISIONAL and retain section 12/14 settings. Replace them with measured values and recorded evidence after independent bring-up. Configuration is fixed at startup and requires a rebuild to change; there is no runtime calibration editor.
+
+`actuators::Supervisor` runs inside the existing controller task, with no additional task or scheduler. `Controller` remains the sole mode owner. The supervisor coordinates actuator permissions/generations, forwards fresh manual commands, checks faults, handles the new actions and publishes a synchronized aggregate snapshot every nominal 100 ms. `actuators::getStatus()` returns this last snapshot, including capturedAtMs and modeGeneration, rather than reading Controller state from another task. Hardware output writers remain the wheel/panel tasks with their existing emergency overrides. The controller uses 384 stack words, or 512 with IMU diagnostics, increased after compiler stack-usage inspection of the new call paths. These allocations still require on-target stack high-water verification.
+
+### Console commands and cancellation
+
+| Console | Command ID | Supervisor behavior |
+|---|---|---|
+| `status` | GetStatus / 0x18 | Request a diagnostic snapshot and a command result. Available in every mode, including after an emergency. |
+| `stop` | StopMotion / 0x15 | Revoke permissions and advance the generation, cancel wheel/panel/legacy simulated targets, disable wheel drive, retain panel holding PWM and settling reservations. Keep the current mode; permission alone cannot restart motion. |
+| `estop` | EmergencyDisable / 0x16 | Cancel targets, immediately disable wheel/panel outputs when processed, latch emergency faults, and enter Safe. Wheel coast and loss of panel holding torque remain physical limitations. |
+| `recover` | ClearFaults / 0x17 | Accept only in Safe with motion permission off, valid power configuration, no activity reservations, zero wheel output and ready hardware. Clear power faults first, then actuator faults; remain Safe. Healthy, non-faulted panel holding PWM may remain. A faulted panel must be disabled. |
+
+Each new command uses the existing CommandPayload layout, with reserved arg0=0 and arg1=0. Invalid reserved arguments, future timestamps and commands aged 500 ms or more are rejected. Accepted stop/emergency/recovery actions create a processing-time barrier: commands decoded before or in the same millisecond as that barrier cannot later activate a mode or movement or perform recovery. Fresh stop/emergency actions and read-only status queries bypass this barrier while retaining normal freshness/argument checks. This preserves repeated same-tick emergency commands. Existing queue contents are not blindly replayed after recovery. A mode command alone cannot restore a cancelled target.
+
+For recovery, wait for `estop` acceptance/Safe, send `recover`, wait for acceptance, select Manual with `mode 2`, wait for Manual telemetry, then issue new `yaw` or `panel` commands. Recovery is refused while a normal-stop panel reservation is settling. Fatal exception paths are non-returning and still require reset; `recover` cannot repair hardware initialization failure or invalid configuration. These are queued software commands; receive/dispatch/response latency and physical stop behavior remain unmeasured.
+
+### Wire diagnostics (additive protocol)
+
+Existing command IDs, telemetry and Ping Ack layouts are unchanged. New MsgType::ActuatorStatus=0x04 carries exactly 42 bytes with explicit little-endian integer serialization; version byte is 1. `ActuatorDiagnostics.hpp/.cpp` is shared by both firmware roles. No raw C++ struct padding, enum representation or bool is transmitted in this new message. The legacy telemetry serialization task remains outstanding.
+
+| Offset | Bytes | Value |
+|---|---|---|
+| 0 | 1 | Version = 1 |
+| 1 | 1 | Operating mode, existing SatMode values |
+| 2 | 4 | Snapshot HAL milliseconds |
+| 6 | 4 | Mode generation |
+| 10 | 3 | Wheel state, fault, flags |
+| 13 | 2 | Signed commanded wheel duty, permille |
+| 15 | 7 | Left panel state, fault, flags, signed target centidegrees, signed commanded centidegrees |
+| 22 | 7 | Right panel, same layout |
+| 29 | 5 | Power policy, fault, flags, active activity mask, revoked mask |
+| 34 | 4 | Reserved supply-current estimate in mA, meaningful only with estimate-valid flag |
+| 38 | 4 | Denied power-request count |
+
+Wheel flags: bit 0 hardware ready, bit 1 waiting for power, bit 2 command expired, bit 3 power denied. Panel flags: bit 0 hardware ready, bit 1 PWM active, bit 2 expired, bit 3 power denied. Power flags: bit 0 configured, bit 1 motion permission, bit 2 current estimate valid. Remaining flag bits are reserved. Activity masks use Wheel=bit 0, LeftServo=bit 1, RightServo=bit 2. State/fault/policy values follow the enums in the actuator/power headers. Snapshot values describe commands and assumed settling, not measured position, motion, current or successful arrival.
+
+MsgType::CommandResult=0x05 carries exactly two bytes: command ID and result (0 Accepted, 1 Rejected). Results are emitted for the four new supervisor commands; they indicate processing outcome, not physical completion. `status` captures after the supervisor's current command batch and poll; multiple status requests in a batch coalesce into one snapshot. Other accepted commands in that batch can affect its contents.
+
+The controller communication task remains the only UART writer. A static eight-entry reply FIFO is nonblocking; it drains at most four replies per communication iteration. Full reply queues and UART send failures increment txFailed, while commands already applied remain applied. The existing receive wait may add up to a nominal 200 ms before replies are serviced, plus scheduling and bounded transmit time; this is not a measured response deadline. On the ground station, status uses a latest-value mailbox and command results an eight-entry FIFO. Unsupported diagnostic versions/lengths and malformed results are ignored; result overflow is counted as dropped. Explicit status/results print even when periodic telemetry is silenced. The console labels values as commanded and prints current estimate unavailable under the default staggered policy.
+
+### Verification
+
+`tests/actuator_supervisor.cpp` drives the actual wheel/panel task code, controller, supervisor and power guard using simulated clocks/RTOS/drivers. It covers wheel stop, pending-panel cancellation, ramp cancellation with retained holding/settling, generation and timestamp barriers, emergency disable, same-tick repeated emergency/query behavior, recovery refusal and no replay, power-activity timeout/recovery, invalid power configuration and millisecond wrap. The harness checks behavior across task steps; it does not simulate real preemption.
+
+`tests/controller_replies.cpp` covers the actual controller reply FIFO, serialization, bounded draining, overflow and UART failure accounting. `tests/ground_station_replies.cpp` covers frame encoding/parsing, signed little-endian values, full diagnostic round-trip, latest snapshot delivery, version/length rejection and result queues. The console tests cover the four command mappings, malformed arguments, accepted/rejected printing, fault/holding diagnostics, unknown enum display and explicit status while telemetry is silenced.
+
+Software verification on 3 December 2026: Debug, Release and GroundStation builds passed; all fourteen host executables passed with `-Wall -Wextra -Werror`. Compiler stack-usage files report a 480-byte Debug controller entry frame plus nested calls, supporting the increased allocation but not proving runtime stack margin. `git diff --check` passed. No board was flashed and no hardware results are claimed. Run the complete native GCC suite using Python and an installed `g++`:
+
+```powershell
+python tests/run_host_tests.py
+```
+
+The runner accepts `--compiler <path>` when GCC is not on PATH. It builds host executables under `build/` and stops on compilation or test failure.
+
+Bench verification remains required: use `status` before and after each individual actuator command, verify output signals and physical direction/travel with external instruments, verify `stop` retains panel pulses and drains settling slots, verify `estop` disables pulses and reports Safe/faults, then verify `recover` leaves outputs inactive until fresh activation/movement. Record measured calibration, stack margin, input/stop latency and demonstration evidence before updating the requirement matrix.

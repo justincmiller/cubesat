@@ -34,6 +34,22 @@ bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
         }
         mManualYaw = ManualYawSetpoint{command.arg1, receivedAtMs, commandTimeoutMs};
         return true;
+    case cubeSatLink::CmdId::ManualPanel: {
+        const unsigned i = command.arg0;
+        if (mMode != Mode::Manual || i >= mManualPanels.size() ||
+            command.arg1 < -cubeSatLink::manualPanelLimitCdeg || command.arg1 > cubeSatLink::manualPanelLimitCdeg ||
+            (mManualEntryMs && ageMs >= nowMs - *mManualEntryMs) ||
+            (mPanelLastIssued[i] && ageMs >= nowMs - *mPanelLastIssued[i])) return false;
+        mPanelLastIssued[i] = receivedAtMs;
+        mManualPanels[i] = panels::Request{static_cast<panels::Panel>(i), command.arg1, receivedAtMs, commandTimeoutMs, 0};
+        return true;
+    }
+    case cubeSatLink::CmdId::StopMotion:
+    case cubeSatLink::CmdId::EmergencyDisable:
+    case cubeSatLink::CmdId::ClearFaults:
+    case cubeSatLink::CmdId::GetStatus:
+        // The supervisor handles hardware actions and diagnostic requests.
+        return false;
     }
     return false;
 }
@@ -44,6 +60,8 @@ std::optional<Controller::ManualSetpoints> Controller::readManualSetpoints(std::
 }
 
 void Controller::expireCommands(std::uint32_t nowMs) noexcept {
+    for (auto& panel : mManualPanels)
+        if (panel && nowMs - panel->issuedAtMs >= panel->validForMs) panel.reset();
     if (mManualYaw && nowMs - mManualYaw->receivedAtMs >= mManualYaw->validForMs) mManualYaw.reset();
     if (mManualSetpoints && nowMs - mManualReceivedAtMs >= commandTimeoutMs) {
         mManualSetpoints.reset();
@@ -69,6 +87,8 @@ bool Controller::setMode(Mode requestedMode, std::uint32_t nowMs) noexcept {
         mMode = requestedMode;
         mManualSetpoints.reset();
         mManualYaw.reset();
+        mManualPanels = {};
+        mPanelLastIssued = {};
         mManualEntryMs.reset();
         if (mMode == Mode::Manual) {
             mManualEntryMs = nowMs;
@@ -81,7 +101,19 @@ void Controller::enterSafe(std::uint32_t nowMs) noexcept {
     (void)setMode(Mode::Safe, nowMs);
 }
 
+void Controller::cancelMotion(std::uint32_t nowMs) noexcept {
+    mManualSetpoints.reset(); mManualYaw.reset(); mManualPanels = {}; mPanelLastIssued = {};
+    if (mMode == Mode::Manual) mManualEntryMs = nowMs;
+}
+
 std::optional<Controller::ManualYawSetpoint> Controller::readManualYaw(std::uint32_t nowMs) noexcept {
     expireCommands(nowMs);
     return mMode == Mode::Manual ? mManualYaw : std::nullopt;
+}
+
+std::optional<panels::Request> Controller::readManualPanel(panels::Panel panel, std::uint32_t nowMs) noexcept {
+    expireCommands(nowMs);
+    const auto i = static_cast<unsigned>(panel);
+    if (mMode != Mode::Manual || i >= mManualPanels.size()) return std::nullopt;
+    return mManualPanels[i];
 }

@@ -142,6 +142,11 @@ void printHelp(const ConsoleState& state) {
         "    mode <0|1|2|3>        SetMode (0=Safe 1=Auto 2=Manual 3=Hibernation)\r\n"
         "    ctrl <arg0> <arg1>    ManualCtrl (arg0: 0..255, arg1: -32768..32767)\r\n"
         "    yaw <-250..250>       Manual yaw duty permille; 0 stops drive\r\n"
+        "    status               Request actuator status (commanded values)\r\n"
+        "    stop                 Cancel motion; retain panel holding PWM\r\n"
+        "    estop                Disable all actuator outputs and enter Safe\r\n"
+        "    recover              Clear recoverable faults in Safe; stay Safe\r\n"
+        "    panel <left|right> <-45..45>  Manual panel target, integer degrees\r\n"
         "    send <id> [a0] [a1]   Send raw CommandPayload (cmd_id, arg0, arg1)\r\n"
         "\r\n"
     );
@@ -371,6 +376,24 @@ void executeCommandLine(ConsoleState& state) {
             sendAndReportCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0,
                                   static_cast<std::int16_t>(dutyPermille)}, "MANUAL_YAW");
         }
+    } else if (std::strcmp(argv[0], "panel") == 0 && argc == 3U) {
+        long degrees = 0;
+        const bool left = std::strcmp(argv[1], "left") == 0;
+        const bool right = std::strcmp(argv[1], "right") == 0;
+        if ((!left && !right) || !parseLong(argv[2], degrees) ||
+            degrees < -cubeSatLink::manualPanelLimitCdeg / 100 || degrees > cubeSatLink::manualPanelLimitCdeg / 100) {
+            consolePrintf("Usage: panel <left|right> <-45..45 integer degrees>\r\n");
+        } else {
+            sendAndReportCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualPanel),
+                                  static_cast<std::uint8_t>(right ? 1 : 0),
+                                  static_cast<std::int16_t>(degrees * 100)}, "MANUAL_PANEL");
+        }
+    } else if (argc == 1U && (std::strcmp(argv[0], "status") == 0 || std::strcmp(argv[0], "stop") == 0 ||
+                             std::strcmp(argv[0], "estop") == 0 || std::strcmp(argv[0], "recover") == 0)) {
+        const auto id = std::strcmp(argv[0], "status") == 0 ? cubeSatLink::CmdId::GetStatus :
+                        std::strcmp(argv[0], "stop") == 0 ? cubeSatLink::CmdId::StopMotion :
+                        std::strcmp(argv[0], "estop") == 0 ? cubeSatLink::CmdId::EmergencyDisable : cubeSatLink::CmdId::ClearFaults;
+        sendAndReportCommand({static_cast<std::uint8_t>(id), 0, 0}, argv[0]);
     } else if (std::strcmp(argv[0], "ctrl") == 0 && argc == 3U) {
         long arg0 = 0;
         long arg1 = 0;
@@ -465,6 +488,40 @@ void drainConsoleInput(ConsoleState& state) {
 }
 
 void drainLinkRx(ConsoleState& state) {
+    // Explicit diagnostic replies remain visible even with periodic telemetry silenced.
+    while (const auto result = gsCommsTask::receiveCommandResult(0)) {
+        consolePrintf("\r\x1b[2K[RESULT] cmd=0x%02X %s\r\n", static_cast<unsigned>((*result)[0]),
+                      (*result)[1] == static_cast<std::uint8_t>(cubeSatLink::Result::Accepted) ? "accepted" : "rejected");
+        printPrompt(state);
+    }
+    if (const auto status = gsCommsTask::receiveActuatorStatus(0)) {
+        const auto& s = *status;
+        constexpr const char* wheelStates[]{"Disabled", "Ready", "Driving", "Fault"};
+        constexpr const char* panelStates[]{"Disabled", "Ready", "Waiting", "Moving", "Holding", "Fault"};
+        constexpr const char* faults[]{"None", "Emergency", "Driver", "Power"};
+        constexpr const char* policies[]{"Staggered", "CurrentBudget"};
+        constexpr const char* powerFaults[]{"None", "ActivityTimeout"};
+        const auto name = [](std::uint8_t value, const auto& names) { return value < std::size(names) ? names[value] : "Unknown"; };
+        consolePrintf("\r\x1b[2K[STATUS] mode=%s sampled_ms=%lu generation=%lu (commanded, not measured)\r\n",
+                      satModeName(s.mode), static_cast<unsigned long>(s.capturedAtMs), static_cast<unsigned long>(s.modeGeneration));
+        consolePrintf("  wheel=%s fault=%s duty=%d permille ready=%u waiting=%u expired=%u denied=%u\r\n",
+                      name(s.wheelState, wheelStates), name(s.wheelFault, faults), static_cast<int>(s.wheelDutyPermille),
+                      s.wheelFlags & 1U, (s.wheelFlags >> 1U) & 1U, (s.wheelFlags >> 2U) & 1U, (s.wheelFlags >> 3U) & 1U);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& p = s.panels[i];
+            consolePrintf("  %s=%s fault=%s target=%d commanded=%d cdeg ready=%u pwm=%u expired=%u denied=%u\r\n",
+                          i == 0 ? "left" : "right", name(p.state, panelStates), name(p.fault, faults),
+                          static_cast<int>(p.targetAngleCdeg), static_cast<int>(p.commandedAngleCdeg),
+                          p.flags & 1U, (p.flags >> 1U) & 1U, (p.flags >> 2U) & 1U, (p.flags >> 3U) & 1U);
+        }
+        consolePrintf("  power policy=%s fault=%s configured=%u permitted=%u active=0x%02X revoked=0x%02X denied=%lu\r\n",
+                      name(s.powerPolicy, policies), name(s.powerFault, powerFaults),
+                      s.powerFlags & 1U, (s.powerFlags >> 1U) & 1U, static_cast<unsigned>(s.activeMask),
+                      static_cast<unsigned>(s.revokedMask), static_cast<unsigned long>(s.deniedRequests));
+        if (s.powerFlags & 4U) consolePrintf("  reserved estimate=%lu mA (not measured)\r\n", static_cast<unsigned long>(s.reservedMa));
+        else consolePrintf("  current estimate unavailable\r\n");
+        printPrompt(state);
+    }
     while (auto ack = gsCommsTask::receiveAck(0U)) {
         HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         if (state.mode != PrintMode::Silent) {

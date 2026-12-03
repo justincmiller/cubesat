@@ -11,6 +11,8 @@
 #include "light_detection.h"
 #include "power_guard.h"
 #include "wheel_task.h"
+#include "panel_task.h"
+#include "Actuators.hpp"
 #include "main.h"
 #include "task.h"
 
@@ -25,7 +27,7 @@
 namespace {
 
 #ifdef CUBESAT_IMU_ENABLED
-constexpr auto stackWords = 384U;
+constexpr auto stackWords = 512U;
 constexpr std::uint32_t imuReportDivisor = 5U; // Report every 500 ms.
 constexpr std::uint32_t uartTimeoutMs = 25;
 
@@ -54,7 +56,7 @@ void reportImu() {
     }
 }
 #else
-constexpr auto stackWords = 256U;
+constexpr auto stackWords = 384U;
 #endif
 
 constexpr UBaseType_t priority = 24U;
@@ -68,46 +70,29 @@ void runController(void*) {
     telem.busMv = 3300U;
 
     std::uint32_t loopCount = 0U;
-    std::uint32_t modeGeneration = 0U;
-    std::optional<Controller::ManualYawSetpoint> forwardedYaw;
+    actuators::Supervisor supervisor(controller);
     auto nextWake = xTaskGetTickCount();
 
     for (;;) {
+        bool statusRequested = false;
         // Bound command processing so a sustained RX stream cannot starve the heartbeat.
         for (UBaseType_t i = 0; i < maxCommandsPerCycle; ++i) {
             const auto cmd = commsTask::receiveCommand(0U);
             if (!cmd) {
                 break;
             }
-            const auto oldMode = controller.getMode();
-            if (controller.handleCommand(cmd->payload, cmd->decodedAtMs, HAL_GetTick())) {
-                if (controller.getMode() != oldMode) {
-                    wheel::setPermission(false, ++modeGeneration);
-                    power::setMotionAllowed(false);
-                }
-                HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+            const bool accepted = supervisor.handleCommand(cmd->payload, cmd->decodedAtMs, HAL_GetTick());
+            const auto id = static_cast<cubeSatLink::CmdId>(cmd->payload.cmdId);
+            if (id == cubeSatLink::CmdId::StopMotion || id == cubeSatLink::CmdId::EmergencyDisable ||
+                id == cubeSatLink::CmdId::ClearFaults || id == cubeSatLink::CmdId::GetStatus) {
+                (void)commsTask::publishCommandResult(cmd->payload.cmdId, accepted);
+                if (accepted && id == cubeSatLink::CmdId::GetStatus) statusRequested = true;
             }
+            if (accepted) HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         }
-
-        power::poll();
-        if (power::getStatus().fault != power::Fault::None || wheel::getStatus().fault != wheel::Fault::None) {
-            if (controller.getMode() != Controller::Mode::Safe) {
-                wheel::setPermission(false, ++modeGeneration);
-                power::setMotionAllowed(false);
-                controller.enterSafe(HAL_GetTick());
-            }
-        }
-        power::setMotionAllowed(controller.getMode() == Controller::Mode::Auto ||
-                                controller.getMode() == Controller::Mode::Manual);
-        wheel::setPermission(controller.getMode() == Controller::Mode::Auto ||
-                             controller.getMode() == Controller::Mode::Manual, modeGeneration);
-        const auto yaw = controller.readManualYaw(HAL_GetTick());
-        if (!yaw) forwardedYaw.reset();
-        else if (!forwardedYaw || forwardedYaw->receivedAtMs != yaw->receivedAtMs ||
-                 forwardedYaw->dutyPermille != yaw->dutyPermille) {
-            // Forward once; preserve reception time, including while waiting for a slot.
-            (void)wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, modeGeneration});
-            forwardedYaw = yaw;
+        supervisor.poll(HAL_GetTick());
+        if (statusRequested) {
+            (void)commsTask::publishActuatorStatus(cubeSatLink::encodeActuatorStatus(actuators::diagnostics(actuators::getStatus())));
         }
         const auto manual = controller.readManualSetpoints(HAL_GetTick());
         telem.mode = static_cast<std::uint8_t>(controller.getMode());
@@ -143,8 +128,10 @@ void runController(void*) {
 } // namespace
 
 extern "C" void Controller_Init(void) {
-    power::init(); // One actuator at a time, with a settling gap.
-    wheel::init(); // Command-driven PWM, bounded by the shared activity scheduler.
+    const auto config = actuators::calibratedConfig();
+    power::init(config.power);
+    wheel::init(config.wheel);
+    panels::init(config.panels);
     light::init();
 #ifdef CUBESAT_IMU_ENABLED
     imu::init();

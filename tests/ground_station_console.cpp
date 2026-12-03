@@ -8,6 +8,8 @@ namespace {
 using cubeSatLink::CmdId;
 std::vector<cubeSatLink::CommandPayload> commands;
 std::optional<cubeSatLink::TelemetryPayload> nextTelem;
+std::optional<cubeSatLink::ActuatorDiagnostics> nextStatus;
+std::optional<cubeSatLink::CommandResultPayload> nextResult;
 
 void deliverByte(std::uint8_t byte, std::uint32_t error = HAL_UART_ERROR_NONE) {
     assert(huart2.RxState == HAL_UART_STATE_BUSY_RX);
@@ -28,6 +30,7 @@ void startConsole() {
     commands.clear();
     consoleTx.clear();
     nextTelem.reset();
+    nextStatus.reset(); nextResult.reset();
     gConsoleRxLossPending = false;
     huart2 = {};
     tick = 0U;
@@ -134,9 +137,56 @@ void checkYawConsole() {
     checkCommands({CmdId::ManualYaw});
     assert(commands[0].arg1 == 250);
 }
+void checkPanelConsole() {
+    startConsole();
+    deliver("panel left 20\r\npanel right -15\r\npanel left 0\r\n");
+    drainAll();
+    checkCommands({CmdId::ManualPanel, CmdId::ManualPanel, CmdId::ManualPanel});
+    assert(commands[0].arg0 == 0 && commands[0].arg1 == 2000);
+    assert(commands[1].arg0 == 1 && commands[1].arg1 == -1500);
+    assert(commands[2].arg0 == 0 && commands[2].arg1 == 0);
+    commands.clear();
+    deliver("panel left 46\npanel right -46\npanel both 1\npanel left nope\npanel left 1.5\npanel left\npanel left 1 extra\n");
+    drainAll(); assert(commands.empty());
+    deliver("panel left 99999999999999999999999999\npanel left -45\npanel right 45\n");
+    drainAll(); checkCommands({CmdId::ManualPanel, CmdId::ManualPanel});
+    assert(commands[0].arg1 == -4500 && commands[1].arg1 == 4500);
+}
+void checkSupervisorConsole() {
+    startConsole();
+    deliver("status\nstop\nestop\nrecover\n"); drainAll();
+    checkCommands({CmdId::GetStatus, CmdId::StopMotion, CmdId::EmergencyDisable, CmdId::ClearFaults});
+    for (const auto& command : commands) assert(command.arg0 == 0 && command.arg1 == 0);
+    commands.clear(); deliver("status extra\nstop 1\nestop 0\nrecover now\n"); drainAll(); assert(commands.empty());
+    gConsoleState.mode = PrintMode::Silent; consoleTx.clear();
+    nextResult = cubeSatLink::CommandResultPayload{0x17, 1};
+    nextStatus.emplace(); nextStatus->mode = 0;
+    nextStatus->wheelState = 3; nextStatus->wheelFault = 1;
+    nextStatus->panels[0] = {4, 0, 3, 2000, 1200};
+    drainLinkRx(gConsoleState);
+    assert(consoleTx.find("cmd=0x17 rejected") != std::string::npos);
+    assert(consoleTx.find("wheel=Fault fault=Emergency") != std::string::npos);
+    assert(consoleTx.find("left=Holding") != std::string::npos);
+    assert(consoleTx.find("commanded=1200 cdeg") != std::string::npos);
+    assert(consoleTx.find("current estimate unavailable") != std::string::npos);
+    assert(consoleTx.find("commanded, not measured") != std::string::npos);
+    consoleTx.clear(); nextStatus.emplace(); nextStatus->wheelState = 255; nextStatus->wheelFault = 255;
+    nextStatus->powerFlags = 4; nextStatus->reservedMa = 1234;
+    nextResult = cubeSatLink::CommandResultPayload{0x15, 0};
+    drainLinkRx(gConsoleState);
+    assert(consoleTx.find("wheel=Unknown fault=Unknown") != std::string::npos);
+    assert(consoleTx.find("reserved estimate=1234 mA (not measured)") != std::string::npos);
+    assert(consoleTx.find("cmd=0x15 accepted") != std::string::npos);
+}
 } // namespace
 
 namespace gsCommsTask {
+std::optional<cubeSatLink::ActuatorDiagnostics> receiveActuatorStatus(TickType_t) noexcept {
+    const auto status = nextStatus; nextStatus.reset(); return status;
+}
+std::optional<cubeSatLink::CommandResultPayload> receiveCommandResult(TickType_t) noexcept {
+    const auto result = nextResult; nextResult.reset(); return result;
+}
 bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept {
     commands.push_back(cmd);
     return true;
@@ -156,6 +206,8 @@ int main() {
     checkUartErrors();
     checkLengthAndEditing();
     checkYawConsole();
+    checkPanelConsole();
+    checkSupervisorConsole();
     std::puts("GroundStation console host tests passed: paste during telemetry, CRLF, RX queue overflow, UART recovery, overlength rejection, and backspace.");
 }
 

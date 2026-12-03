@@ -31,6 +31,7 @@
 #else
 #include "controller_task.h"
 #include "wheel_safety.h"
+#include "panel_safety.h"
 #include "comms_task.h"
 #endif
 /* USER CODE END Includes */
@@ -73,6 +74,7 @@ void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName)
    taskDISABLE_INTERRUPTS();
 #ifdef CUBESAT_ROLE_CONTROLLER
    Wheel_DisableOutputs();
+   Panel_DisableOutputs();
 #endif
    for (;;) {}
 }
@@ -84,6 +86,7 @@ void vApplicationMallocFailedHook(void)
    taskDISABLE_INTERRUPTS();
 #ifdef CUBESAT_ROLE_CONTROLLER
    Wheel_DisableOutputs();
+   Panel_DisableOutputs();
 #endif
    for (;;) {}
 }

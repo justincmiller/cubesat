@@ -35,6 +35,7 @@ void CommsTask_OnUartError(UART_HandleTypeDef* huart);
 #ifdef __cplusplus
 
 #include "CubeSatLink_defs.h"
+#include "ActuatorDiagnostics.hpp"
 #include "FreeRTOS.h"
 
 #include <cstdint>
@@ -81,6 +82,9 @@ struct Stats {
  * @return true if published, false if CommsTask_Init() has not been called.
  */
 [[nodiscard]] bool publishTelemetry(const cubeSatLink::TelemetryPayload& telem) noexcept;
+// Bounded nonblocking reply queue. False means no reply queued; never means applied.
+[[nodiscard]] bool publishActuatorStatus(const cubeSatLink::ActuatorStatusPayload& status) noexcept;
+[[nodiscard]] bool publishCommandResult(std::uint8_t commandId, bool accepted) noexcept;
 
 /**
  * @brief Returns a thread-safe snapshot of link health and stack usage statistics.

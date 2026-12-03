@@ -73,7 +73,22 @@ struct AtomicStats {
 
 AtomicStats gStats{};
 
+StaticQueue_t statusQueueControl{}, resultQueueControl{};
+std::uint8_t statusQueueStorage[sizeof(cubeSatLink::ActuatorDiagnostics)]{};
+std::uint8_t resultQueueStorage[8 * sizeof(cubeSatLink::CommandResultPayload)]{};
+QueueHandle_t statusQueue{}, resultQueue{};
+
 void handleDecodedPacket(const cubeSatLink::DecodedPacket& pkt) {
+    if (pkt.type == cubeSatLink::MsgType::ActuatorStatus) {
+        const auto decoded = cubeSatLink::decodeActuatorStatus(std::span<const std::byte>(pkt.payload.data(), pkt.len));
+        if (decoded) { (void)xQueueOverwrite(statusQueue, &*decoded); return; }
+    }
+    if (pkt.type == cubeSatLink::MsgType::CommandResult && pkt.len == 2 &&
+        std::to_integer<unsigned>(pkt.payload[1]) <= static_cast<unsigned>(cubeSatLink::Result::Rejected)) {
+        cubeSatLink::CommandResultPayload result{std::to_integer<std::uint8_t>(pkt.payload[0]), std::to_integer<std::uint8_t>(pkt.payload[1])};
+        if (xQueueSend(resultQueue, &result, 0) != pdTRUE) gStats.rxDropped.fetch_add(1U, std::memory_order_relaxed);
+        return;
+    }
     if (pkt.type == cubeSatLink::MsgType::Telemetry &&
         pkt.len == sizeof(cubeSatLink::TelemetryPayload)) {
         cubeSatLink::TelemetryPayload telem{};
@@ -152,6 +167,17 @@ void runGsCommsTask(void*) {
 
 namespace gsCommsTask {
 
+std::optional<cubeSatLink::ActuatorDiagnostics> receiveActuatorStatus(TickType_t timeout) noexcept {
+    cubeSatLink::ActuatorDiagnostics status{};
+    if (statusQueue && xQueueReceive(statusQueue, &status, timeout) == pdTRUE) return status;
+    return std::nullopt;
+}
+std::optional<cubeSatLink::CommandResultPayload> receiveCommandResult(TickType_t timeout) noexcept {
+    cubeSatLink::CommandResultPayload result{};
+    if (resultQueue && xQueueReceive(resultQueue, &result, timeout) == pdTRUE) return result;
+    return std::nullopt;
+}
+
 bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept {
     if (gTxCmdQueue == nullptr) {
         return false;
@@ -206,6 +232,9 @@ extern "C" void GsCommsTask_Init(void) {
         return;
     }
 
+    statusQueue = xQueueCreateStatic(1, sizeof(cubeSatLink::ActuatorDiagnostics), statusQueueStorage, &statusQueueControl);
+    resultQueue = xQueueCreateStatic(8, sizeof(cubeSatLink::CommandResultPayload), resultQueueStorage, &resultQueueControl);
+
     gTxCmdQueue = xQueueCreateStatic(
         txCmdQueueLength,
         sizeof(cubeSatLink::CommandPayload),
@@ -227,7 +256,7 @@ extern "C" void GsCommsTask_Init(void) {
         &gRxAckQueueCb
     );
 
-    if (gTxCmdQueue == nullptr || gRxTelemQueue == nullptr || gRxAckQueue == nullptr) {
+    if (gTxCmdQueue == nullptr || gRxTelemQueue == nullptr || gRxAckQueue == nullptr || !statusQueue || !resultQueue) {
         Error_Handler();
     }
 

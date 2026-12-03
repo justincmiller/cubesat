@@ -25,6 +25,7 @@
 #ifdef CUBESAT_ROLE_CONTROLLER
 #include "adc.h"
 #include "wheel_safety.h"
+#include "panel_safety.h"
 #endif
 /* USER CODE END Includes */
 
@@ -78,6 +79,7 @@ void NMI_Handler(void)
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
 
   /* USER CODE END NonMaskableInt_IRQn 0 */
@@ -96,6 +98,7 @@ void HardFault_Handler(void)
   /* USER CODE BEGIN HardFault_IRQn 0 */
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
 
   /* USER CODE END HardFault_IRQn 0 */
@@ -114,6 +117,7 @@ void MemManage_Handler(void)
   /* USER CODE BEGIN MemoryManagement_IRQn 0 */
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
 
   /* USER CODE END MemoryManagement_IRQn 0 */
@@ -132,6 +136,7 @@ void BusFault_Handler(void)
   /* USER CODE BEGIN BusFault_IRQn 0 */
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
 
   /* USER CODE END BusFault_IRQn 0 */
@@ -150,6 +155,7 @@ void UsageFault_Handler(void)
   /* USER CODE BEGIN UsageFault_IRQn 0 */
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
 
   /* USER CODE END UsageFault_IRQn 0 */

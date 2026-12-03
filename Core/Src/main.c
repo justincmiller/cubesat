@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #ifdef CUBESAT_ROLE_CONTROLLER
 #include "wheel_safety.h"
+#include "panel_safety.h"
 #endif
 #ifdef CUBESAT_ROLE_GROUND_STATION
 #include "ground_station.h"
@@ -88,6 +89,7 @@ int main(void)
   /* USER CODE BEGIN Init */
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
 
   /* USER CODE END Init */
@@ -240,6 +242,7 @@ void Error_Handler(void)
   __disable_irq();
 #ifdef CUBESAT_ROLE_CONTROLLER
   Wheel_DisableOutputs();
+  Panel_DisableOutputs();
 #endif
   /* User can add his own implementation to report the HAL error return state */
   while (1)

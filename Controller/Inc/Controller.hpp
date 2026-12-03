@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CubeSatLink_defs.h"
+#include "PanelControl.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -26,9 +27,12 @@ public:
     [[nodiscard]] bool handleCommand(const cubeSatLink::CommandPayload& command,
                                      std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept;
     void enterSafe(std::uint32_t nowMs) noexcept;
+    void cancelMotion(std::uint32_t nowMs) noexcept;
     [[nodiscard]] Mode getMode() const noexcept { return mMode; }
     [[nodiscard]] std::optional<ManualSetpoints> readManualSetpoints(std::uint32_t nowMs) noexcept;
     [[nodiscard]] std::optional<ManualYawSetpoint> readManualYaw(std::uint32_t nowMs) noexcept;
+    // Generation is supplied by the supervisor when forwarding to the actuator task.
+    [[nodiscard]] std::optional<panels::Request> readManualPanel(panels::Panel panel, std::uint32_t nowMs) noexcept;
 
 private:
     [[nodiscard]] bool setMode(Mode requestedMode, std::uint32_t nowMs) noexcept;
@@ -39,4 +43,6 @@ private:
     std::optional<std::uint32_t> mManualEntryMs{};
     std::uint32_t mManualReceivedAtMs{};
     std::optional<ManualYawSetpoint> mManualYaw{};
+    std::array<std::optional<panels::Request>, 2> mManualPanels{};
+    std::array<std::optional<std::uint32_t>, 2> mPanelLastIssued{};
 };
