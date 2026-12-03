@@ -1,5 +1,7 @@
 # CMake build output
 /build/
+/ESP32_CubeSat/build/
+/ESP32_groundstation/build
 
 # Local CMake preset overrides
 /CMakeUserPresets.json
