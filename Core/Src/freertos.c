@@ -25,7 +25,13 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#ifdef CUBESAT_ROLE_GROUND_STATION
+#include "ground_station.h"
+#include "gs_comms_task.h"
+#else
 #include "controller.h"
+#include "comms_task.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -113,7 +119,13 @@ void MX_FREERTOS_Init(void) {
   /* Create the thread(s) */
 
   /* USER CODE BEGIN RTOS_THREADS */
+#ifdef CUBESAT_ROLE_GROUND_STATION
+  GsCommsTask_Init();
+  GroundStation_Init();
+#else
+  CommsTask_Init();
   Controller_Init();
+#endif
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
