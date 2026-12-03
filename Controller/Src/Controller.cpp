@@ -62,3 +62,7 @@ bool Controller::SetMode(Mode requested_mode, std::uint32_t now_ms) noexcept {
     }
     return true;
 }
+
+void Controller::EnterSafe(std::uint32_t now_ms) noexcept {
+    (void)SetMode(Mode::Safe, now_ms);
+}

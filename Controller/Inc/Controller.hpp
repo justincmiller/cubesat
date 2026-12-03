@@ -20,6 +20,7 @@ public:
 
     [[nodiscard]] bool HandleCommand(const CubeSatLink::CommandPayload& command,
                                      std::uint32_t received_at_ms, std::uint32_t now_ms) noexcept;
+    void EnterSafe(std::uint32_t now_ms) noexcept;
     [[nodiscard]] Mode GetMode() const noexcept { return mode_; }
     [[nodiscard]] std::optional<ManualSetpoints> ReadManualSetpoints(std::uint32_t now_ms) noexcept;
 

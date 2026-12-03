@@ -69,9 +69,32 @@ struct AtomicStats {
     std::atomic<std::uint32_t> rx_ignored_pkts{0U};
     std::atomic<std::uint32_t> tx_ok{0U};
     std::atomic<std::uint32_t> tx_failed{0U};
+    std::atomic<std::uint32_t> uart_tx_attempts{0U};
+    std::atomic<std::uint32_t> uart_tx_requested_bytes{0U};
+    std::atomic<std::uint32_t> uart_tx_total_ms{0U};
+    std::atomic<std::uint32_t> uart_tx_max_ms{0U};
+    std::atomic<bool> uart_tx_busy{false};
 };
 
 AtomicStats g_stats{};
+
+// Sole-writer diagnostics cover telemetry and acknowledgements, including failed sends.
+// Keep RX/wake communication available irrespective of the actuator power budget.
+template<typename Payload>
+bool SendTracked(CubeSatLink::MsgType type, const Payload& payload) {
+    g_stats.uart_tx_attempts.fetch_add(1U, std::memory_order_relaxed);
+    g_stats.uart_tx_requested_bytes.fetch_add(sizeof(Payload) + CubeSatLink::headerLen + CubeSatLink::CRCLen,
+                                             std::memory_order_relaxed);
+    g_stats.uart_tx_busy.store(true, std::memory_order_relaxed);
+    const std::uint32_t started = HAL_GetTick();
+    const bool sent = g_link.send_struct(type, payload, kTxTimeoutTicks);
+    const std::uint32_t elapsed = HAL_GetTick() - started;
+    g_stats.uart_tx_total_ms.fetch_add(elapsed, std::memory_order_relaxed);
+    if (elapsed > g_stats.uart_tx_max_ms.load(std::memory_order_relaxed))
+        g_stats.uart_tx_max_ms.store(elapsed, std::memory_order_relaxed);
+    g_stats.uart_tx_busy.store(false, std::memory_order_relaxed);
+    return sent;
+}
 
 /**
  * @brief Validates and dispatches a single decoded packet.
@@ -93,7 +116,7 @@ void HandleDecodedPacket(const CubeSatLink::DecodedPacket& pkt) {
 
     // Answer transport-level Ping directly with an Ack echoing the command payload.
     if (cmd.cmd_id == static_cast<std::uint8_t>(CubeSatLink::CmdId::Ping)) {
-        if (g_link.send_struct(CubeSatLink::MsgType::Ack, cmd, kTxTimeoutTicks)) {
+        if (SendTracked(CubeSatLink::MsgType::Ack, cmd)) {
             g_stats.tx_ok.fetch_add(1U, std::memory_order_relaxed);
         } else {
             g_stats.tx_failed.fetch_add(1U, std::memory_order_relaxed);
@@ -155,7 +178,7 @@ TickType_t ServiceTelemetry(TickType_t& last_tx_ticks, std::optional<std::uint8_
         // Keep the schedule across ordinary jitter and restart it on mode changes or long stalls.
         last_tx_ticks = (mode_changed || elapsed >= 2U * period) ? now : last_tx_ticks + period;
         last_mode = snapshot.mode;
-        if (g_link.send_struct(CubeSatLink::MsgType::Telemetry, snapshot, kTxTimeoutTicks)) {
+        if (SendTracked(CubeSatLink::MsgType::Telemetry, snapshot)) {
             g_stats.tx_ok.fetch_add(1U, std::memory_order_relaxed);
         } else {
             g_stats.tx_failed.fetch_add(1U, std::memory_order_relaxed);
@@ -215,6 +238,11 @@ Stats get_stats() noexcept {
     out.rx_ignored_pkts = g_stats.rx_ignored_pkts.load(std::memory_order_relaxed);
     out.tx_ok           = g_stats.tx_ok.load(std::memory_order_relaxed);
     out.tx_failed       = g_stats.tx_failed.load(std::memory_order_relaxed);
+    out.uart_tx_attempts = g_stats.uart_tx_attempts.load(std::memory_order_relaxed);
+    out.uart_tx_requested_bytes = g_stats.uart_tx_requested_bytes.load(std::memory_order_relaxed);
+    out.uart_tx_total_ms = g_stats.uart_tx_total_ms.load(std::memory_order_relaxed);
+    out.uart_tx_max_ms = g_stats.uart_tx_max_ms.load(std::memory_order_relaxed);
+    out.uart_tx_busy = g_stats.uart_tx_busy.load(std::memory_order_relaxed);
     out.uart_errors     = g_link.rx_error_count();
     if (g_comms_task_handle != nullptr) {
         out.stack_high_water_words =

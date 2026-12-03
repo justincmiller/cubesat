@@ -25,7 +25,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#ifdef CUBESAT_ROLE_CONTROLLER
+#include "wheel_safety.h"
+#endif
 #ifdef CUBESAT_ROLE_GROUND_STATION
+#include "ground_station.h"
 #include "gs_comms_task.h"
 #else
 #include "comms_task.h"
@@ -82,6 +86,9 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
 
   /* USER CODE END Init */
 
@@ -171,7 +178,14 @@ void SystemClock_Config(void)
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
 #ifdef CUBESAT_ROLE_GROUND_STATION
-  GsCommsTask_OnUartRxCplt(huart);
+  if (huart == &huart2)
+  {
+    GroundStation_OnConsoleRxCplt();
+  }
+  else
+  {
+    GsCommsTask_OnUartRxCplt(huart);
+  }
 #else
   CommsTask_OnUartRxCplt(huart);
 #endif
@@ -180,7 +194,14 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
 #ifdef CUBESAT_ROLE_GROUND_STATION
-  GsCommsTask_OnUartError(huart);
+  if (huart == &huart2)
+  {
+    GroundStation_OnConsoleError();
+  }
+  else
+  {
+    GsCommsTask_OnUartError(huart);
+  }
 #else
   CommsTask_OnUartError(huart);
 #endif
@@ -216,8 +237,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
+  /* User can add his own implementation to report the HAL error return state */
   while (1)
   {
   }

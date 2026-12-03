@@ -9,6 +9,7 @@
 #include "cmsis_os2.h"
 #include "gs_comms_task.h"
 #include "main.h"
+#include "queue.h"
 #include "task.h"
 #include "usart.h"
 
@@ -28,9 +29,22 @@ constexpr std::uint32_t kLedDivisor     = 25U; // 25 * 20 ms = 500 ms heartbeat 
 constexpr std::size_t kCmdLineMaxLen    = 96U;
 constexpr std::size_t kPrintBufLen      = 512U;
 constexpr std::size_t kTelemLogCapacity = 32U;
+constexpr UBaseType_t kConsoleRxQueueLength = 512U;
+constexpr std::size_t kMaxConsoleRxBytesPerCycle = 128U;
 
 StaticTask_t g_gs_task_cb{};
 StackType_t g_gs_task_stack[kStackWords]{};
+
+struct ConsoleRxByte {
+    std::uint8_t value;
+    bool follows_loss;
+};
+
+QueueHandle_t g_console_rx_queue = nullptr;
+StaticQueue_t g_console_rx_queue_cb{};
+std::uint8_t g_console_rx_storage[kConsoleRxQueueLength * sizeof(ConsoleRxByte)]{};
+std::uint8_t g_console_rx_byte{};
+bool g_console_rx_loss_pending = false; // Owned by the USART2 ISR once RX is armed.
 
 enum class PrintMode : std::uint8_t {
     Live,
@@ -52,6 +66,8 @@ struct ConsoleState {
     std::uint32_t log_seq{0U};
     char line_buf[kCmdLineMaxLen]{};
     std::size_t line_len{0U};
+    bool discard_line{false};
+    bool ignore_lf_after_cr{false};
 };
 
 // Keep large buffers off the task stack to prevent stack overflow during vsnprintf.
@@ -378,25 +394,63 @@ void ExecuteCommandLine(ConsoleState& state) {
     }
 }
 
-void PollConsoleInput(ConsoleState& state) {
-    std::uint8_t ch = 0U;
-    while (HAL_UART_Receive(&huart2, &ch, 1U, 0U) == HAL_OK) {
-        if (ch == '\r' || ch == '\n') {
-            ConsoleWrite("\r\n", 2U);
-            ExecuteCommandLine(state);
-            state.line_len = 0U;
-            PrintPrompt(state);
-        } else if (ch == '\b' || ch == 0x7FU) {
-            if (state.line_len > 0U) {
-                --state.line_len;
-                ConsoleWrite("\b \b", 3U);
-            }
-        } else if (ch >= 0x20U && ch <= 0x7EU) {
-            if (state.line_len < (kCmdLineMaxLen - 1U)) {
-                state.line_buf[state.line_len++] = static_cast<char>(ch);
-                ConsoleWrite(reinterpret_cast<const char*>(&ch), 1U);
-            }
+void ProcessConsoleByte(ConsoleState& state, ConsoleRxByte input) {
+    if (input.follows_loss) {
+        state.line_len = 0U;
+        state.discard_line = true;
+        state.ignore_lf_after_cr = false;
+    }
+
+    const std::uint8_t ch = input.value;
+    if (state.ignore_lf_after_cr) {
+        state.ignore_lf_after_cr = false;
+        if (ch == '\n') {
+            return;
         }
+    }
+
+    if (ch == '\r' || ch == '\n') {
+        state.ignore_lf_after_cr = ch == '\r';
+        ConsoleWrite("\r\n", 2U);
+        if (state.discard_line) {
+            ConsolePrintf("Console input lost or too long. Re-enter command.\r\n");
+        } else {
+            ExecuteCommandLine(state);
+        }
+        state.line_len = 0U;
+        state.discard_line = false;
+        PrintPrompt(state);
+        return;
+    }
+
+    if (state.discard_line) {
+        return;
+    }
+
+    if (ch == '\b' || ch == 0x7FU) {
+        if (state.line_len > 0U) {
+            --state.line_len;
+            ConsoleWrite("\b \b", 3U);
+        }
+    } else if (ch >= 0x20U && ch <= 0x7EU) {
+        if (state.line_len == kCmdLineMaxLen - 1U) {
+            state.line_len = 0U;
+            state.discard_line = true;
+            return;
+        }
+        state.line_buf[state.line_len++] = static_cast<char>(ch);
+        ConsoleWrite(reinterpret_cast<const char*>(&ch), 1U);
+    }
+}
+
+void DrainConsoleInput(ConsoleState& state) {
+    // Leave time for telemetry, acknowledgements and the heartbeat during long pastes.
+    for (std::size_t i = 0U; i < kMaxConsoleRxBytesPerCycle; ++i) {
+        ConsoleRxByte input{};
+        if (xQueueReceive(g_console_rx_queue, &input, 0U) != pdTRUE) {
+            break;
+        }
+        ProcessConsoleByte(state, input);
     }
 }
 
@@ -428,13 +482,19 @@ void DrainLinkRx(ConsoleState& state) {
 
 void RunGroundStation(void*) {
     g_console_state = ConsoleState{};
+    // Discard bytes received before the console task and its queue are ready.
+    __HAL_UART_CLEAR_OREFLAG(&huart2);
+    if (HAL_UART_Receive_IT(&huart2, &g_console_rx_byte, 1U) != HAL_OK) {
+        Error_Handler();
+    }
     PrintHelp(g_console_state);
     PrintPrompt(g_console_state);
 
     std::uint32_t loop_count = 0U;
+    TickType_t next_wake = xTaskGetTickCount();
 
     for (;;) {
-        PollConsoleInput(g_console_state);
+        DrainConsoleInput(g_console_state);
         DrainLinkRx(g_console_state);
 
         ++loop_count;
@@ -442,13 +502,18 @@ void RunGroundStation(void*) {
             HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         }
 
-        vTaskDelay(kLoopPeriod);
+        vTaskDelayUntil(&next_wake, kLoopPeriod);
     }
 }
 
 } // namespace
 
 extern "C" void GroundStation_Init(void) {
+    g_console_rx_queue = xQueueCreateStatic(kConsoleRxQueueLength, sizeof(ConsoleRxByte),
+                                          g_console_rx_storage, &g_console_rx_queue_cb);
+    if (g_console_rx_queue == nullptr) {
+        Error_Handler();
+    }
     if (xTaskCreateStatic(
             RunGroundStation,
             "ground_stn",
@@ -459,5 +524,28 @@ extern "C" void GroundStation_Init(void) {
             &g_gs_task_cb
         ) == nullptr) {
         Error_Handler();
+    }
+}
+
+extern "C" void GroundStation_OnConsoleRxCplt(void) {
+    // HAL can dispatch completion before the error callback. Let the error path rearm RX.
+    if (HAL_UART_GetError(&huart2) != HAL_UART_ERROR_NONE) {
+        return;
+    }
+
+    const ConsoleRxByte input{g_console_rx_byte, g_console_rx_loss_pending};
+    BaseType_t higher_priority_task_woken = pdFALSE;
+    // Tag the next byte that fits so the consumer sees the gap at its exact queue position.
+    g_console_rx_loss_pending =
+        xQueueSendFromISR(g_console_rx_queue, &input, &higher_priority_task_woken) != pdTRUE;
+    (void)HAL_UART_Receive_IT(&huart2, &g_console_rx_byte, 1U);
+    portYIELD_FROM_ISR(higher_priority_task_woken);
+}
+
+extern "C" void GroundStation_OnConsoleError(void) {
+    g_console_rx_loss_pending = true;
+    __HAL_UART_CLEAR_OREFLAG(&huart2);
+    if (huart2.RxState == HAL_UART_STATE_READY) {
+        (void)HAL_UART_Receive_IT(&huart2, &g_console_rx_byte, 1U);
     }
 }

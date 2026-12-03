@@ -75,6 +75,17 @@ if(CUBESAT_ROLE STREQUAL "GROUND_STATION")
     )
 else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        Controller/Src/WheelDriver.cpp
+        Controller/Src/WheelControl.cpp
+        Controller/Src/wheel_task.cpp
+        Controller/Src/PowerBudget.cpp
+        Controller/Src/power_guard.cpp
+        Controller/Src/LightProcessor.cpp
+        Controller/Src/light_detection.cpp
+        Controller/Src/light_adc.cpp
+        Core/Src/adc.c
+        Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_adc.c
+        Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_adc_ex.c
         Controller/Src/Controller.cpp
         Controller/Src/controller_task.cpp
         Controller/Src/comms_task.cpp
@@ -86,6 +97,9 @@ else()
         CUBESAT_ROLE_CONTROLLER=1
     )
 endif()
+
+option(CUBESAT_LIGHT_TOP "Optional top LDR installed" OFF)
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CUBESAT_LIGHT_TOP=$<BOOL:${CUBESAT_LIGHT_TOP}>)
 
 # Keep the application policy here, outside regenerated toolchain files.
 target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE

@@ -8,6 +8,9 @@
 #include "FreeRTOS.h"
 #include "comms_task.h"
 #include "Controller.hpp"
+#include "light_detection.h"
+#include "power_guard.h"
+#include "wheel_task.h"
 #include "main.h"
 #include "task.h"
 
@@ -65,6 +68,7 @@ void RunController(void*) {
     telem.bus_mv = 3300U;
 
     std::uint32_t loop_count = 0U;
+    std::uint32_t mode_generation = 0U;
     auto next_wake = xTaskGetTickCount();
 
     for (;;) {
@@ -74,23 +78,42 @@ void RunController(void*) {
             if (!cmd) {
                 break;
             }
+            const auto old_mode = controller.GetMode();
             if (controller.HandleCommand(cmd->payload, cmd->decoded_at_ms, HAL_GetTick())) {
+                if (controller.GetMode() != old_mode) {
+                    wheel::SetPermission(false, ++mode_generation);
+                    power::SetMotionAllowed(false);
+                }
                 HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
             }
         }
 
+        power::Poll();
+        if (power::GetStatus().fault != power::Fault::None || wheel::GetStatus().fault != wheel::Fault::None) {
+            if (controller.GetMode() != Controller::Mode::Safe) {
+                wheel::SetPermission(false, ++mode_generation);
+                power::SetMotionAllowed(false);
+                controller.EnterSafe(HAL_GetTick());
+            }
+        }
+        power::SetMotionAllowed(controller.GetMode() == Controller::Mode::Auto ||
+                                controller.GetMode() == Controller::Mode::Manual);
+        wheel::SetPermission(controller.GetMode() == Controller::Mode::Auto ||
+                             controller.GetMode() == Controller::Mode::Manual, mode_generation);
         const auto manual = controller.ReadManualSetpoints(HAL_GetTick());
         telem.mode = static_cast<std::uint8_t>(controller.GetMode());
         telem.roll_cdeg = manual ? manual->roll_cdeg : 0;
         telem.pitch_cdeg = manual ? manual->pitch_cdeg : 0;
 
-        // Publish changing link/heartbeat counters so live telemetry is easy to verify.
-        const CommsTask::Stats stats = CommsTask::get_stats();
-        telem.yaw_cdeg     = static_cast<std::int16_t>(loop_count & 0x7FFFU);
-        telem.ldr_front[0] = static_cast<std::uint16_t>(stats.rx_cmds);
-        telem.ldr_front[1] = static_cast<std::uint16_t>(stats.tx_ok);
-        telem.ldr_front[2] = static_cast<std::uint16_t>(stats.uart_errors);
-        telem.ldr_front[3] = static_cast<std::uint16_t>(stats.rx_dropped_cmds);
+        light::SetActive(controller.GetMode() == Controller::Mode::Auto ||
+                         controller.GetMode() == Controller::Mode::Manual);
+        light::Sample light_sample{};
+        const bool light_valid = light::ReadLatest(light_sample);
+        // Existing wire format has no validity field. Zero represents unavailable/dark;
+        // control consumers must use ReadLatest and front_usable instead.
+        for (unsigned i = 0; i < 4; ++i)
+            telem.ldr_front[i] = light_valid ? light_sample.raw.counts[i] : 0;
+        telem.yaw_cdeg = 0; // No measured yaw is available in this build.
 
         (void)CommsTask::publish_telemetry(telem);
 
@@ -111,6 +134,9 @@ void RunController(void*) {
 } // namespace
 
 extern "C" void Controller_Init(void) {
+    power::Init(); // One actuator at a time, with a settling gap.
+    wheel::Init(); // Command-driven PWM, bounded by the shared activity scheduler.
+    light::Init();
 #ifdef CUBESAT_IMU_ENABLED
     imu::Init();
 #endif

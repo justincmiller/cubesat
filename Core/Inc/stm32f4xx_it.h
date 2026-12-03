@@ -55,7 +55,10 @@ void DebugMon_Handler(void);
 void EXTI9_5_IRQHandler(void);
 void TIM1_TRG_COM_TIM11_IRQHandler(void);
 void USART1_IRQHandler(void);
+void USART2_IRQHandler(void);
 /* USER CODE BEGIN EFP */
+void DMA2_Stream0_IRQHandler(void);
+void ADC_IRQHandler(void);
 
 /* USER CODE END EFP */
 

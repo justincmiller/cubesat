@@ -56,6 +56,12 @@ struct Stats {
     std::uint32_t rx_ignored_pkts{0U};        ///< Packets ignored due to unexpected type or length.
     std::uint32_t tx_ok{0U};                  ///< Packets transmitted successfully.
     std::uint32_t tx_failed{0U};              ///< Packets that failed to transmit.
+    // UART diagnostics only: these do not observe ESP32 RF activity or current.
+    std::uint32_t uart_tx_attempts{0U};
+    std::uint32_t uart_tx_requested_bytes{0U};
+    std::uint32_t uart_tx_total_ms{0U};
+    std::uint32_t uart_tx_max_ms{0U};
+    bool uart_tx_busy{false};
     std::uint32_t uart_errors{0U};            ///< HAL UART RX error interrupts observed.
     std::uint32_t stack_high_water_words{0U}; ///< Minimum remaining comms task stack (words).
 };

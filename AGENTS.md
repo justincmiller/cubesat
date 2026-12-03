@@ -21,11 +21,11 @@ Read [docs/project.md](docs/project.md) before changing system behaviour, hardwa
 - Use native FreeRTOS APIs in application tasks; retain the existing CMSIS-RTOS2 startup integration. Use bounded periodic loops (`vTaskDelayUntil`) and event-driven blocking rather than polling or busy-waiting.
 - Define task ownership, priorities, periods, stack sizes, message lifetimes and timeouts explicitly. Use queues/notifications for communication; protect shared resources. Never use `volatile` as task synchronization. Use ISR-safe APIs and valid NVIC priorities.
 - Keep control algorithms separate from HAL access and scheduling. Prefer fixed-size, trivially copyable queue messages, named constants, explicit units, and existing naming/style conventions. Avoid runtime allocation and unbounded blocking in control paths.
-- Maintain a single authoritative mode state and one normal writer per actuator. Enforce safe startup, bounded outputs, stale-data/command handling and safe mode transitions. Do not enable an unverified motor or servo configuration by default.
+- Maintain a single authoritative mode state and one normal writer per actuator. Enforce safe startup, bounded outputs, stale-data/command handling and safe mode transitions. Use command-driven actuator operation with staggered high-current activities by default, as requested by the user. Keep startup outputs inactive and document provisional hardware parameters.
 - Preserve the established pin map, timer/timebase assignments and protocol compatibility. Flag hardware or configuration conflicts before making changes.
 
 ## Verification
 - Make small, reviewable changes; build after each logical change. Prefer tests for pure control logic and independent peripheral bring-up before integration.
-- Trace behaviour changes to requirement IDs in `docs/PROJECT_CONTEXT.md`. Maintain the requirement matrix; do not mark a requirement passed without recorded evidence.
+- Trace behaviour changes to requirement IDs in `docs/project.md`. Maintain the requirement matrix; do not mark a requirement passed without recorded evidence.
 - The recorded demonstration must be at most 20 minutes and cover at least six functional requirements. Keep core mode transitions, manual motion, automatic tracking and sleep/wake testable without reflashing.
 - Clearly distinguish implemented behaviour, assumptions, proposed parameters and measured results. Do not fabricate results or silently change acceptance criteria.

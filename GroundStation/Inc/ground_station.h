@@ -14,6 +14,10 @@ extern "C" {
  */
 void GroundStation_Init(void);
 
+/* Forward USART2 receive completion and error callbacks from the HAL ISR. */
+void GroundStation_OnConsoleRxCplt(void);
+void GroundStation_OnConsoleError(void);
+
 #ifdef __cplusplus
 }
 #endif

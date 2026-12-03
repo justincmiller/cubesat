@@ -22,6 +22,10 @@
 #include "stm32f4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#ifdef CUBESAT_ROLE_CONTROLLER
+#include "adc.h"
+#include "wheel_safety.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -56,6 +60,7 @@
 
 /* External variables --------------------------------------------------------*/
 extern UART_HandleTypeDef huart1;
+extern UART_HandleTypeDef huart2;
 extern TIM_HandleTypeDef htim11;
 
 /* USER CODE BEGIN EV */
@@ -71,6 +76,9 @@ extern TIM_HandleTypeDef htim11;
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
 
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
@@ -86,6 +94,9 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
 
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
@@ -101,6 +112,9 @@ void HardFault_Handler(void)
 void MemManage_Handler(void)
 {
   /* USER CODE BEGIN MemoryManagement_IRQn 0 */
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
 
   /* USER CODE END MemoryManagement_IRQn 0 */
   while (1)
@@ -116,6 +130,9 @@ void MemManage_Handler(void)
 void BusFault_Handler(void)
 {
   /* USER CODE BEGIN BusFault_IRQn 0 */
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
 
   /* USER CODE END BusFault_IRQn 0 */
   while (1)
@@ -131,6 +148,9 @@ void BusFault_Handler(void)
 void UsageFault_Handler(void)
 {
   /* USER CODE BEGIN UsageFault_IRQn 0 */
+#ifdef CUBESAT_ROLE_CONTROLLER
+  Wheel_DisableOutputs();
+#endif
 
   /* USER CODE END UsageFault_IRQn 0 */
   while (1)
@@ -202,6 +222,24 @@ void USART1_IRQHandler(void)
   /* USER CODE END USART1_IRQn 1 */
 }
 
+/**
+  * @brief This function handles USART2 global interrupt.
+  */
+void USART2_IRQHandler(void)
+{
+  /* USER CODE BEGIN USART2_IRQn 0 */
+
+  /* USER CODE END USART2_IRQn 0 */
+  HAL_UART_IRQHandler(&huart2);
+  /* USER CODE BEGIN USART2_IRQn 1 */
+
+  /* USER CODE END USART2_IRQn 1 */
+}
+
 /* USER CODE BEGIN 1 */
+#ifdef CUBESAT_ROLE_CONTROLLER
+void DMA2_Stream0_IRQHandler(void) { HAL_DMA_IRQHandler(&hdma_adc1); }
+void ADC_IRQHandler(void) { HAL_ADC_IRQHandler(&hadc1); }
+#endif
 
 /* USER CODE END 1 */
