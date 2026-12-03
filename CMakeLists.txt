@@ -75,7 +75,8 @@ if(CUBESAT_ROLE STREQUAL "GROUND_STATION")
     )
 else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-        Controller/Src/controller.cpp
+        Controller/Src/Controller.cpp
+        Controller/Src/controller_task.cpp
         Controller/Src/comms_task.cpp
     )
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE

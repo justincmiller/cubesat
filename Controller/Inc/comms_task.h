@@ -42,6 +42,11 @@ void CommsTask_OnUartError(UART_HandleTypeDef* huart);
 
 namespace CommsTask {
 
+struct ReceivedCommand {
+    CubeSatLink::CommandPayload payload;
+    std::uint32_t decoded_at_ms;
+};
+
 /**
  * @brief Runtime diagnostics snapshot for the communications task and UART link.
  */
@@ -60,7 +65,7 @@ struct Stats {
  * @param timeout_ticks Maximum FreeRTOS ticks to wait if the queue is empty (0 = non-blocking).
  * @return The next CommandPayload, or std::nullopt if none was available before timeout.
  */
-[[nodiscard]] std::optional<CubeSatLink::CommandPayload> receive_command(
+[[nodiscard]] std::optional<ReceivedCommand> receive_command(
     TickType_t timeout_ticks = 0U
 ) noexcept;
 

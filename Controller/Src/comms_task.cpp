@@ -11,6 +11,7 @@
 #include "queue.h"
 #include "task.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -27,13 +28,15 @@ static_assert(
     std::is_trivially_copyable_v<CubeSatLink::TelemetryPayload>,
     "TelemetryPayload must be trivially copyable for mailbox storage"
 );
+static_assert(std::is_trivially_copyable_v<CommsTask::ReceivedCommand>);
 
 /* Communication Parameters */
 constexpr std::size_t kCommsStackWords     = 512U; // Number of words for the Communications Stack
 constexpr UBaseType_t kCommsPriority       = static_cast<UBaseType_t>(osPriorityNormal); // Priority of the Communications Task
 constexpr UBaseType_t kCmdQueueLength      = 16U; // Length of the Command Queue
 constexpr std::size_t kMaxPacketsPerCycle  = 8U; // Maximum number of packets to process per cycle
-constexpr TickType_t kTelemetryPeriodTicks = pdMS_TO_TICKS(200U); // Period of the Telemetry Task
+constexpr TickType_t kActiveTelemetryPeriodTicks = pdMS_TO_TICKS(200U);
+constexpr TickType_t kStandbyTelemetryPeriodTicks = pdMS_TO_TICKS(1000U);
 constexpr TickType_t kTxTimeoutTicks       = pdMS_TO_TICKS(50U); // Timeout for Transmit operations
 constexpr std::uint32_t kFrameTimeoutTicks = pdMS_TO_TICKS(25U); // Timeout for Frame operations
 
@@ -50,8 +53,8 @@ StaticTask_t g_comms_task_cb{};
 StackType_t g_comms_task_stack[kCommsStackWords]{};
 
 StaticQueue_t g_cmd_queue_cb{};
-alignas(CubeSatLink::CommandPayload)
-    std::uint8_t g_cmd_queue_storage[kCmdQueueLength * sizeof(CubeSatLink::CommandPayload)]{};
+alignas(CommsTask::ReceivedCommand)
+    std::uint8_t g_cmd_queue_storage[kCmdQueueLength * sizeof(CommsTask::ReceivedCommand)]{};
 
 StaticQueue_t g_telem_mailbox_cb{};
 alignas(CubeSatLink::TelemetryPayload)
@@ -100,7 +103,8 @@ void HandleDecodedPacket(const CubeSatLink::DecodedPacket& pkt) {
     }
 
     // Non-blocking send so a slow consumer never stalls RX/TX comms.
-    if (xQueueSend(g_cmd_queue, &cmd, 0U) == pdTRUE) {
+    const CommsTask::ReceivedCommand received{cmd, HAL_GetTick()};
+    if (xQueueSend(g_cmd_queue, &received, 0U) == pdTRUE) {
         g_stats.rx_cmds.fetch_add(1U, std::memory_order_relaxed);
     } else {
         g_stats.rx_dropped_cmds.fetch_add(1U, std::memory_order_relaxed);
@@ -134,38 +138,33 @@ void WaitAndDrainIncoming(TickType_t wait_ticks) {
     }
 }
 
-/**
- * @brief Transmits the latest telemetry snapshot if the telemetry period has elapsed.
- * @param[in,out] last_tx_ticks Tick timestamp of the last scheduled telemetry slot.
- */
-void SendPeriodicTelemetry(TickType_t& last_tx_ticks) {
-    if (g_telem_mailbox == nullptr) {
-        return;
-    }
-
-    const TickType_t now = xTaskGetTickCount();
-    const TickType_t elapsed = now - last_tx_ticks;
-    if (elapsed < kTelemetryPeriodTicks) {
-        return;
-    }
-
-    // Advance without cumulative drift; snap to now if stalled for >1 full period.
-    if (elapsed >= (2U * kTelemetryPeriodTicks)) {
-        last_tx_ticks = now;
-    } else {
-        last_tx_ticks += kTelemetryPeriodTicks;
-    }
-
+// Publish a new mode promptly and keep listening for wake commands between standby reports.
+TickType_t ServiceTelemetry(TickType_t& last_tx_ticks, std::optional<std::uint8_t>& last_mode) {
     CubeSatLink::TelemetryPayload snapshot{};
     if (xQueuePeek(g_telem_mailbox, &snapshot, 0U) != pdTRUE) {
-        return;
+        return kActiveTelemetryPeriodTicks;
     }
 
-    if (g_link.send_struct(CubeSatLink::MsgType::Telemetry, snapshot, kTxTimeoutTicks)) {
-        g_stats.tx_ok.fetch_add(1U, std::memory_order_relaxed);
-    } else {
-        g_stats.tx_failed.fetch_add(1U, std::memory_order_relaxed);
+    const auto mode = static_cast<CubeSatLink::SatMode>(snapshot.mode);
+    const bool active = mode == CubeSatLink::SatMode::Auto || mode == CubeSatLink::SatMode::Manual;
+    const TickType_t period = active ? kActiveTelemetryPeriodTicks : kStandbyTelemetryPeriodTicks;
+    const TickType_t now = xTaskGetTickCount();
+    const TickType_t elapsed = now - last_tx_ticks;
+    const bool mode_changed = last_mode != snapshot.mode;
+    if (mode_changed || elapsed >= period) {
+        // Keep the schedule across ordinary jitter and restart it on mode changes or long stalls.
+        last_tx_ticks = (mode_changed || elapsed >= 2U * period) ? now : last_tx_ticks + period;
+        last_mode = snapshot.mode;
+        if (g_link.send_struct(CubeSatLink::MsgType::Telemetry, snapshot, kTxTimeoutTicks)) {
+            g_stats.tx_ok.fetch_add(1U, std::memory_order_relaxed);
+        } else {
+            g_stats.tx_failed.fetch_add(1U, std::memory_order_relaxed);
+        }
     }
+
+    const TickType_t since_tx = xTaskGetTickCount() - last_tx_ticks;
+    // Recheck the mailbox at least every 200 ms while the UART wait can wake on any RX byte.
+    return since_tx >= period ? 0U : std::min(period - since_tx, kActiveTelemetryPeriodTicks);
 }
 
 /**
@@ -178,15 +177,10 @@ void RunCommsTask(void*) {
     }
 
     TickType_t last_tx = xTaskGetTickCount();
+    std::optional<std::uint8_t> last_mode;
 
     for (;;) {
-        const TickType_t now = xTaskGetTickCount();
-        const TickType_t elapsed = now - last_tx;
-        const TickType_t wait_ticks =
-            (elapsed >= kTelemetryPeriodTicks) ? 0U : (kTelemetryPeriodTicks - elapsed);
-
-        WaitAndDrainIncoming(wait_ticks);
-        SendPeriodicTelemetry(last_tx);
+        WaitAndDrainIncoming(ServiceTelemetry(last_tx, last_mode));
     }
 }
 
@@ -194,12 +188,12 @@ void RunCommsTask(void*) {
 
 namespace CommsTask {
 
-std::optional<CubeSatLink::CommandPayload> receive_command(TickType_t timeout_ticks) noexcept {
+std::optional<ReceivedCommand> receive_command(TickType_t timeout_ticks) noexcept {
     if (g_cmd_queue == nullptr) {
         return std::nullopt;
     }
 
-    CubeSatLink::CommandPayload cmd{};
+    ReceivedCommand cmd{};
     if (xQueueReceive(g_cmd_queue, &cmd, timeout_ticks) == pdTRUE) {
         return cmd;
     }
@@ -238,7 +232,7 @@ extern "C" void CommsTask_Init(void) {
 
     g_cmd_queue = xQueueCreateStatic(
         kCmdQueueLength,
-        sizeof(CubeSatLink::CommandPayload),
+        sizeof(CommsTask::ReceivedCommand),
         g_cmd_queue_storage,
         &g_cmd_queue_cb
     );
@@ -253,10 +247,6 @@ extern "C" void CommsTask_Init(void) {
     if (g_cmd_queue == nullptr || g_telem_mailbox == nullptr) {
         Error_Handler();
     }
-
-    // Seed safe default/stubbed telemetry before sensor/actuator tasks are integrated.
-    const CubeSatLink::TelemetryPayload initial_telem{};
-    (void)xQueueOverwrite(g_telem_mailbox, &initial_telem);
 
     if (!g_link.init()) {
         Error_Handler();

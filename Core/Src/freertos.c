@@ -29,7 +29,7 @@
 #include "ground_station.h"
 #include "gs_comms_task.h"
 #else
-#include "controller.h"
+#include "controller_task.h"
 #include "comms_task.h"
 #endif
 /* USER CODE END Includes */

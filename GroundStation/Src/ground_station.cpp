@@ -335,8 +335,9 @@ void ExecuteCommandLine(ConsoleState& state) {
         );
     } else if (std::strcmp(argv[0], "mode") == 0 && argc == 2U) {
         long mode_val = 0;
-        if (!ParseLong(argv[1], mode_val) || mode_val < 0 || mode_val > 255) {
-            ConsolePrintf("Invalid mode value (0..255).\r\n");
+        if (!ParseLong(argv[1], mode_val) || mode_val < 0 ||
+            mode_val > static_cast<long>(CubeSatLink::SatMode::Hibernation)) {
+            ConsolePrintf("Invalid mode value (0..3).\r\n");
         } else {
             SendAndReportCommand(
                 {static_cast<std::uint8_t>(CubeSatLink::CmdId::SetMode),

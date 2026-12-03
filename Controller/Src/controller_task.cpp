@@ -1,12 +1,13 @@
 /**
- * @file controller.cpp
- * @brief Link-test controller task: handles ground commands and publishes observable telemetry.
+ * @file controller_task.cpp
+ * @brief Controller task for mode selection, manual command state and bench telemetry.
  */
-#include "controller.h"
+#include "controller_task.h"
 
 #include "CubeSatLink_defs.h"
 #include "FreeRTOS.h"
 #include "comms_task.h"
+#include "Controller.hpp"
 #include "main.h"
 #include "task.h"
 
@@ -59,8 +60,8 @@ constexpr TickType_t kLoopPeriod    = pdMS_TO_TICKS(100U);
 constexpr std::uint32_t kLedDivisor = 10U; // 10 * 100 ms = 1 s heartbeat blink
 
 void RunController(void*) {
+    Controller controller;
     CubeSatLink::TelemetryPayload telem{};
-    telem.mode   = static_cast<std::uint8_t>(CubeSatLink::SatMode::Safe);
     telem.bus_mv = 3300U;
 
     std::uint32_t loop_count = 0U;
@@ -73,25 +74,15 @@ void RunController(void*) {
             if (!cmd) {
                 break;
             }
-            switch (static_cast<CubeSatLink::CmdId>(cmd->cmd_id)) {
-                case CubeSatLink::CmdId::SetMode:
-                    if (cmd->arg0 <= static_cast<std::uint8_t>(CubeSatLink::SatMode::Hibernation)) {
-                        telem.mode = cmd->arg0;
-                        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-                    }
-                    break;
-
-                case CubeSatLink::CmdId::ManualCtrl:
-                    telem.roll_cdeg  = static_cast<std::int16_t>(cmd->arg0);
-                    telem.pitch_cdeg = cmd->arg1;
-                    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-                    break;
-
-                case CubeSatLink::CmdId::Ping:
-                    // Ping is answered directly by CommsTask with MsgType::Ack.
-                    break;
+            if (controller.HandleCommand(cmd->payload, cmd->decoded_at_ms, HAL_GetTick())) {
+                HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
             }
         }
+
+        const auto manual = controller.ReadManualSetpoints(HAL_GetTick());
+        telem.mode = static_cast<std::uint8_t>(controller.GetMode());
+        telem.roll_cdeg = manual ? manual->roll_cdeg : 0;
+        telem.pitch_cdeg = manual ? manual->pitch_cdeg : 0;
 
         // Publish changing link/heartbeat counters so live telemetry is easy to verify.
         const CommsTask::Stats stats = CommsTask::get_stats();
