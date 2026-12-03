@@ -25,7 +25,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#ifdef CUBESAT_ROLE_GROUND_STATION
+#include "gs_comms_task.h"
+#else
+#include "comms_task.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -164,7 +168,23 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+#ifdef CUBESAT_ROLE_GROUND_STATION
+  GsCommsTask_OnUartRxCplt(huart);
+#else
+  CommsTask_OnUartRxCplt(huart);
+#endif
+}
 
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+#ifdef CUBESAT_ROLE_GROUND_STATION
+  GsCommsTask_OnUartError(huart);
+#else
+  CommsTask_OnUartError(huart);
+#endif
+}
 /* USER CODE END 4 */
 
 /**
