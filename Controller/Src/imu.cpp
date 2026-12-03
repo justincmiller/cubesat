@@ -21,9 +21,20 @@ TaskHandle_t imuTask;
 StaticQueue_t sampleQueueControl;
 std::uint8_t sampleQueueStorage[sizeof(imu::Sample)];
 QueueHandle_t sampleQueue;
+imu::Diagnostic latestDiag{"init", 0, 0, 0, 0, 0};
+std::uint32_t isrIrqCount{};
 
-void readFrames(std::uint32_t &sequence) {
+void publishDiag(const imu::Diagnostic &diag) {
+    taskENTER_CRITICAL();
+    latestDiag = diag;
+    latestDiag.irqCount = isrIrqCount;
+    taskEXIT_CRITICAL();
+}
+
+void readFrames(std::uint32_t &sequence, imu::Diagnostic &diag) {
+    constexpr unsigned maxConsecutiveFaults = 3U;
     auto lastFrameMs = HAL_GetTick();
+    unsigned consecutiveFaults = 0U;
     xTaskNotifyWait(0, 0, nullptr, 0);
     __HAL_GPIO_EXTI_CLEAR_IT(IMU_INT_Pin);
     HAL_NVIC_ClearPendingIRQ(IMU_INT_EXTI_IRQn);
@@ -32,35 +43,56 @@ void readFrames(std::uint32_t &sequence) {
     std::uint32_t dataReadyMs{};
     while (xTaskNotifyWait(0, 0, &dataReadyMs, pdMS_TO_TICKS(staleMs)) == pdTRUE) {
         if (HAL_GetTick() - dataReadyMs >= staleMs) {
+            diag.stage = "irq_stale";
+            publishDiag(diag);
             return;
         }
         imu::Sample sample{};
-        switch (imu::motionDriver::readNewest(sample)) {
+        switch (imu::motionDriver::readNewest(sample, diag)) {
         case imu::motionDriver::ReadResult::ready:
             if (HAL_GetTick() - dataReadyMs >= staleMs) {
+                diag.stage = "read_stale";
+                publishDiag(diag);
                 return;
             }
+            consecutiveFaults = 0U;
             sample.dataReadyMs = dataReadyMs;
             sample.sequence = ++sequence;
             lastFrameMs = dataReadyMs;
             xQueueOverwrite(sampleQueue, &sample);
+            diag.stage = "streaming";
+            publishDiag(diag);
             break;
         case imu::motionDriver::ReadResult::empty:
             if (HAL_GetTick() - lastFrameMs >= staleMs) {
+                diag.stage = "fifo_empty_timeout";
+                publishDiag(diag);
                 return;
             }
             break;
         case imu::motionDriver::ReadResult::fault:
-            return;
+            ++consecutiveFaults;
+            publishDiag(diag);
+            if (consecutiveFaults >= maxConsecutiveFaults ||
+                HAL_GetTick() - lastFrameMs >= staleMs) {
+                return;
+            }
+            break;
         }
     }
+    diag.stage = "irq_timeout";
+    publishDiag(diag);
 }
 
 void runImu(void *) {
     std::uint32_t sequence{};
+    imu::Diagnostic diag{"starting", 0, 0, 0, 0, 0};
     while (true) {
-        if (imu::motionDriver::start()) {
-            readFrames(sequence);
+        if (imu::motionDriver::start(diag)) {
+            publishDiag(diag);
+            readFrames(sequence, diag);
+        } else {
+            publishDiag(diag);
         }
         HAL_NVIC_DisableIRQ(IMU_INT_EXTI_IRQn);
         xQueueReset(sampleQueue);
@@ -89,10 +121,18 @@ bool readLatest(Sample &sample) {
     return false;
 }
 
+void getDiagnostic(Diagnostic &diag) {
+    taskENTER_CRITICAL();
+    diag = latestDiag;
+    diag.irqCount = isrIrqCount;
+    taskEXIT_CRITICAL();
+}
+
 } // namespace imu
 
 extern "C" void HAL_GPIO_EXTI_Callback(std::uint16_t pin) {
     if (pin == IMU_INT_Pin && imuTask != nullptr) {
+        ++isrIrqCount;
         BaseType_t higherPriorityWoken = pdFALSE;
         xTaskNotifyFromISR(imuTask, HAL_GetTick(), eSetValueWithOverwrite, &higherPriorityWoken);
         portYIELD_FROM_ISR(higherPriorityWoken);

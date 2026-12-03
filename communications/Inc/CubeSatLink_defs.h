@@ -11,7 +11,7 @@ inline constexpr std::size_t  maxPayloadLen = 64U;
 inline constexpr std::size_t  headerLen     = 3U; // start Byte + Type + Len
 inline constexpr std::size_t  crcLen        = 2U;
 inline constexpr std::size_t  maxFrameLen   = headerLen + maxPayloadLen + crcLen;
-
+inline constexpr std::size_t  numLDR        = 8U;
 enum class MsgType : std::uint8_t {
     Telemetry = 0x01U,
     Command   = 0x02U,
@@ -48,8 +48,7 @@ struct TelemetryPayload {
     std::int16_t  pitchCdeg;
     std::int16_t  rollCdeg;
     std::int16_t  yawCdeg;
-    std::uint16_t ldrFront[4];
-    std::uint16_t busMv;
+    std::uint16_t ldrFront[numLDR];
 };
 
 struct CommandPayload {

@@ -14,12 +14,13 @@ namespace {
 constexpr unsigned char legacyAddress = 0x68;
 constexpr std::array<unsigned char, 2> imuAddresses{legacyAddress, 0x69};
 constexpr unsigned char whoAmIReg = 0x75;
+constexpr unsigned char mpu6500Id = 0x70;
 constexpr unsigned char mpu9250Id = 0x71;
 constexpr unsigned char intPinCfgReg = 0x37;
 constexpr unsigned char intPushPullActiveHighPulse = 0;
 constexpr unsigned char fifoCountReg = 0x72;
 constexpr unsigned short fifoRateHz = 50;
-constexpr std::uint32_t i2cTimeoutMs = 10;
+constexpr std::uint32_t i2cTimeoutMs = 25;
 constexpr auto maxPackets = 4U;
 constexpr unsigned char motionSensors = INV_XYZ_ACCEL | INV_XYZ_GYRO;
 
@@ -47,17 +48,60 @@ int checkTransfer(HAL_StatusTypeDef status) {
     return 0;
 }
 
-bool findSensor() {
+bool findSensor(imu::Diagnostic &diag) {
+    diag.whoAmI68 = 0;
+    diag.whoAmI69 = 0;
     for (const auto address : imuAddresses) {
         unsigned char id{};
         if (HAL_I2C_Mem_Read(&hi2c1, static_cast<std::uint16_t>(address << 1), whoAmIReg,
-                             I2C_MEMADD_SIZE_8BIT, &id, 1, i2cTimeoutMs) == HAL_OK &&
-            id == mpu9250Id) {
-            imuAddress = address;
-            return true;
+                             I2C_MEMADD_SIZE_8BIT, &id, 1, i2cTimeoutMs) == HAL_OK) {
+            if (address == 0x68) {
+                diag.whoAmI68 = id;
+            } else {
+                diag.whoAmI69 = id;
+            }
+            if (id == mpu6500Id || id == mpu9250Id) {
+                imuAddress = address;
+                return true;
+            }
+        } else {
+            diag.i2cError = HAL_I2C_GetError(&hi2c1);
         }
     }
     return false;
+}
+
+void recoverI2cBus() {
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitTypeDef gpio{};
+    gpio.Pin = GPIO_PIN_8 | GPIO_PIN_9;
+    gpio.Mode = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8 | GPIO_PIN_9, GPIO_PIN_SET);
+    HAL_GPIO_Init(GPIOB, &gpio);
+
+    for (int i = 0; i < 9; ++i) {
+        if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9) == GPIO_PIN_SET) {
+            break;
+        }
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
+        for (volatile int d = 0; d < 200; ++d) {
+        }
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+        for (volatile int d = 0; d < 200; ++d) {
+        }
+    }
+    // Issue STOP condition (SDA low -> SCL high -> SDA high).
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
+    for (volatile int d = 0; d < 200; ++d) {
+    }
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+    for (volatile int d = 0; d < 200; ++d) {
+    }
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    for (volatile int d = 0; d < 200; ++d) {
+    }
 }
 } // namespace
 
@@ -87,33 +131,100 @@ extern "C" void get_tick_count(unsigned long *milliseconds) {
 
 namespace imu::motionDriver {
 
-bool start() {
+bool start(Diagnostic &diag) {
     busFailed = false;
-    if (HAL_I2C_DeInit(&hi2c1) != HAL_OK || HAL_I2C_Init(&hi2c1) != HAL_OK ||
-        !findSensor() || mpu_init(nullptr) != 0 || mpu_set_sensors(motionSensors) != 0 ||
-        mpu_set_int_level(0) != 0 ||
-        // The legacy polarity setter changes its cache only. apply it to the pin.
-        Sensors_I2C_WriteRegister(legacyAddress, intPinCfgReg, 1,
-                                  &intPushPullActiveHighPulse) != 0 || busFailed) {
+    diag.i2cError = 0;
+    diag.driverCode = 0;
+
+    if (HAL_I2C_DeInit(&hi2c1) != HAL_OK) {
+        diag.stage = "i2c_deinit";
+        diag.i2cError = HAL_I2C_GetError(&hi2c1);
         return false;
+    }
+    recoverI2cBus();
+    hi2c1.Init.ClockSpeed = 100000;
+    if (HAL_I2C_Init(&hi2c1) != HAL_OK) {
+        diag.stage = "i2c_init";
+        diag.i2cError = HAL_I2C_GetError(&hi2c1);
+        return false;
+    }
+    if (!findSensor(diag)) {
+        diag.stage = "find_sensor";
+        return false;
+    }
+    if ((diag.driverCode = mpu_init(nullptr)) != 0) {
+        diag.stage = "mpu_init";
+        diag.i2cError = HAL_I2C_GetError(&hi2c1);
+        return false;
+    }
+    if ((diag.driverCode = mpu_set_sensors(motionSensors)) != 0) {
+        diag.stage = "mpu_set_sensors";
+        return false;
+    }
+    if ((diag.driverCode = mpu_set_int_level(0)) != 0) {
+        diag.stage = "int_level";
+        return false;
+    }
+    busFailed = false;
+    // The legacy polarity setter changes its cache only. apply it to the pin.
+    if (Sensors_I2C_WriteRegister(legacyAddress, intPinCfgReg, 1, &intPushPullActiveHighPulse) != 0) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        busFailed = false;
+        if (Sensors_I2C_WriteRegister(legacyAddress, intPinCfgReg, 1, &intPushPullActiveHighPulse) != 0) {
+            diag.stage = HAL_I2C_IsDeviceReady(&hi2c1, halAddress(legacyAddress), 2, i2cTimeoutMs) == HAL_OK
+                             ? "int_cfg_reg"
+                             : "int_cfg_lost";
+            diag.driverCode = -1;
+            diag.i2cError = HAL_I2C_GetError(&hi2c1);
+            return false;
+        }
     }
 
     if constexpr (useDmp) {
         // The 6.12 reference enables tap to keep the IRQ at the selected FIFO rate.
         // Gesture callbacks are unused. Fusion uses the full scales from mpu_init().
-        return dmp_load_motion_driver_firmware() == 0 &&
-               dmp_set_orientation(sensorAxisOrientation) == 0 &&
-               dmp_enable_feature(dmpFeatures) == 0 && dmp_set_fifo_rate(fifoRateHz) == 0 &&
-               mpu_set_dmp_state(1) == 0 && !busFailed;
+        if ((diag.driverCode = dmp_load_motion_driver_firmware()) != 0) {
+            diag.stage = "dmp_load";
+            diag.i2cError = HAL_I2C_GetError(&hi2c1);
+            return false;
+        }
+        if ((diag.driverCode = dmp_set_orientation(sensorAxisOrientation)) != 0) {
+            diag.stage = "dmp_orient";
+            return false;
+        }
+        if ((diag.driverCode = dmp_enable_feature(dmpFeatures)) != 0) {
+            diag.stage = "dmp_feat";
+            return false;
+        }
+        if ((diag.driverCode = dmp_set_fifo_rate(fifoRateHz)) != 0) {
+            diag.stage = "dmp_rate";
+            return false;
+        }
+        if ((diag.driverCode = mpu_set_dmp_state(1)) != 0 || busFailed) {
+            diag.stage = "dmp_state";
+            diag.i2cError = HAL_I2C_GetError(&hi2c1);
+            return false;
+        }
+        diag.stage = "running";
+        return true;
     }
-    return mpu_set_sample_rate(fifoRateHz) == 0 && mpu_configure_fifo(motionSensors) == 0 &&
-           !busFailed;
+    if ((diag.driverCode = mpu_set_sample_rate(fifoRateHz)) != 0 ||
+        (diag.driverCode = mpu_configure_fifo(motionSensors)) != 0 || busFailed) {
+        diag.stage = "raw_cfg";
+        diag.i2cError = HAL_I2C_GetError(&hi2c1);
+        return false;
+    }
+    diag.stage = "running";
+    return true;
 }
 
-ReadResult readNewest(Sample &sample) {
+ReadResult readNewest(Sample &sample, Diagnostic &diag) {
+    busFailed = false;
     // An IRQ can arrive with no complete packet, and DMP 6.12 also reports empty as an error.
     unsigned char count[2]{};
     if (Sensors_I2C_ReadRegister(legacyAddress, fifoCountReg, sizeof(count), count) != 0) {
+        diag.stage = "fifo_count_err";
+        diag.i2cError = HAL_I2C_GetError(&hi2c1);
         return ReadResult::fault;
     }
     const auto packetCount = ((static_cast<unsigned>(count[0]) << 8) | count[1]) / packetBytes;
@@ -121,6 +232,8 @@ ReadResult readNewest(Sample &sample) {
         return ReadResult::empty;
     }
     if (packetCount > maxPackets) {
+        diag.stage = "fifo_overflow";
+        diag.driverCode = static_cast<int>(packetCount);
         return ReadResult::fault;
     }
 
@@ -131,8 +244,11 @@ ReadResult readNewest(Sample &sample) {
             long quat[4]{};
             short sensors{};
             constexpr auto expected = motionSensors | INV_WXYZ_QUAT;
-            if (dmp_read_fifo(sample.gyroCounts.data(), sample.accelCounts.data(), quat,
-                              &driverReadMs, &sensors, &more) != 0 || (sensors & expected) != expected) {
+            if ((diag.driverCode = dmp_read_fifo(sample.gyroCounts.data(), sample.accelCounts.data(),
+                                                 quat, &driverReadMs, &sensors, &more)) != 0 ||
+                (sensors & expected) != expected) {
+                diag.stage = "dmp_read_fail";
+                diag.i2cError = HAL_I2C_GetError(&hi2c1);
                 return ReadResult::fault;
             }
             for (unsigned i = 0; i < sample.quaternionQ30.size(); ++i) {
@@ -140,12 +256,17 @@ ReadResult readNewest(Sample &sample) {
             }
         } else {
             unsigned char sensors{};
-            if (mpu_read_fifo(sample.gyroCounts.data(), sample.accelCounts.data(), &driverReadMs,
-                              &sensors, &more) != 0 || (sensors & motionSensors) != motionSensors) {
+            if ((diag.driverCode = mpu_read_fifo(sample.gyroCounts.data(), sample.accelCounts.data(),
+                                                 &driverReadMs, &sensors, &more)) != 0 ||
+                (sensors & motionSensors) != motionSensors) {
+                diag.stage = "raw_read_fail";
+                diag.i2cError = HAL_I2C_GetError(&hi2c1);
                 return ReadResult::fault;
             }
         }
         if (busFailed) {
+            diag.stage = "i2c_bus_fail";
+            diag.i2cError = HAL_I2C_GetError(&hi2c1);
             return ReadResult::fault;
         }
         if (more == 0) {
@@ -153,6 +274,7 @@ ReadResult readNewest(Sample &sample) {
             return ReadResult::ready;
         }
     }
+    diag.stage = "fifo_backlog";
     return ReadResult::fault;
 }
 

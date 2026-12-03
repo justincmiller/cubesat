@@ -171,7 +171,7 @@ void printHelp(const ConsoleState& state) {
 
 void printTelemetryLine(const char* prefix, const cubeSatLink::TelemetryPayload& t) {
     consolePrintf(
-        "%s mode=%u(%s) pitch=%d roll=%d yaw=%d ldr=[%u,%u,%u,%u] bus=%umV\r\n",
+        "%s mode=%u(%s) pitch=%d roll=%d yaw=%d ldr=[%u,%u,%u,%u,%u,%u,%u,%u]\r\n",
         prefix,
         static_cast<unsigned>(t.mode),
         satModeName(t.mode),
@@ -182,7 +182,10 @@ void printTelemetryLine(const char* prefix, const cubeSatLink::TelemetryPayload&
         static_cast<unsigned>(t.ldrFront[1]),
         static_cast<unsigned>(t.ldrFront[2]),
         static_cast<unsigned>(t.ldrFront[3]),
-        static_cast<unsigned>(t.busMv)
+        static_cast<unsigned>(t.ldrFront[4]),
+        static_cast<unsigned>(t.ldrFront[5]),
+        static_cast<unsigned>(t.ldrFront[6]),
+        static_cast<unsigned>(t.ldrFront[7])
     );
 }
 

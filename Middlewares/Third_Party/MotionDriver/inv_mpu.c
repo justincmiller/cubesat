@@ -36,6 +36,23 @@
  * fabsf(float x)
  * min(int a, int b)
  */
+#ifdef EMPL_TARGET_STM32F4
+#include "stm32f4xx.h"
+#include "log.h"
+#include "board-st_discovery.h"
+#define i2c_write(a, b, c, d)   Sensors_I2C_WriteRegister(a, b, c, d)
+#define i2c_read(a, b, c, d)    Sensors_I2C_ReadRegister(a, b, c, d)
+#define delay_ms                mdelay
+#define get_ms                  get_tick_count
+#define log_i                   MPL_LOGI
+#define log_e                   MPL_LOGE
+#define min(a,b)                ((a<b)?a:b)
+static inline int reg_int_cb(struct int_param_s *int_param)
+{
+    (void)int_param;
+    return 0;
+}
+#else
 #include <Arduino.h>
 #define MPU9250
 #include "arduino_mpu9250_i2c.h"
@@ -50,6 +67,7 @@ static inline int reg_int_cb(struct int_param_s *int_param)
 {
 	
 }
+#endif
 
 #if !defined MPU6050 && !defined MPU9150 && !defined MPU6500 && !defined MPU9250
 #error  Which gyro are you using? Define MPUxxxx in your compiler options.

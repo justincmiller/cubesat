@@ -17,10 +17,22 @@ struct Sample {
     bool hasQuaternion;
 };
 
+struct Diagnostic {
+    const char *stage;
+    std::uint8_t whoAmI68;
+    std::uint8_t whoAmI69;
+    std::uint32_t i2cError;
+    int driverCode;
+    std::uint32_t irqCount;
+};
+
 // Called once by Controller_Init before the scheduler starts.
 void init();
 
 // Called by tasks. Copies a fresh sample on success and clears the output otherwise.
 [[nodiscard]] bool readLatest(Sample &sample);
+
+// Copies the latest bring-up / runtime diagnostic state.
+void getDiagnostic(Diagnostic &diag);
 
 } // namespace imu

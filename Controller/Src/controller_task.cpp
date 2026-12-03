@@ -20,6 +20,7 @@
 
 #ifdef CUBESAT_IMU_ENABLED
 #include <cstdio>
+#include "ImuMath.hpp"
 #include "imu.h"
 #include "usart.h"
 #endif
@@ -31,11 +32,10 @@ constexpr auto stackWords = 512U;
 constexpr std::uint32_t imuReportDivisor = 5U; // Report every 500 ms.
 constexpr std::uint32_t uartTimeoutMs = 25;
 
-void reportImu() {
-    imu::Sample sample{};
+void reportImu(const imu::Sample &sample, bool valid) {
     char line[160];
     int length;
-    if (imu::readLatest(sample)) {
+    if (valid) {
         const auto &a = sample.accelCounts;
         const auto &g = sample.gyroCounts;
         const auto &q = sample.quaternionQ30;
@@ -48,7 +48,14 @@ void reportImu() {
                                static_cast<long>(q[0]), static_cast<long>(q[1]),
                                static_cast<long>(q[2]), static_cast<long>(q[3]));
     } else {
-        length = std::snprintf(line, sizeof(line), "IMU waiting for a fresh frame\r\n");
+        imu::Diagnostic diag{};
+        imu::getDiagnostic(diag);
+        length = std::snprintf(
+            line, sizeof(line),
+            "IMU waiting stage=%s id68=0x%02X id69=0x%02X i2cErr=0x%lX drv=%d irq=%lu\r\n",
+            diag.stage ? diag.stage : "?", static_cast<unsigned>(diag.whoAmI68),
+            static_cast<unsigned>(diag.whoAmI69), static_cast<unsigned long>(diag.i2cError),
+            diag.driverCode, static_cast<unsigned long>(diag.irqCount));
     }
     if (length > 0 && static_cast<unsigned>(length) < sizeof(line)) {
         HAL_UART_Transmit(&huart2, reinterpret_cast<const std::uint8_t *>(line),
@@ -67,7 +74,6 @@ constexpr std::uint32_t ledDivisor = 10U; // 10 * 100 ms = 1 s heartbeat blink
 void runController(void*) {
     Controller controller;
     cubeSatLink::TelemetryPayload telem{};
-    telem.busMv = 3300U;
 
     std::uint32_t loopCount = 0U;
     actuators::Supervisor supervisor(controller);
@@ -94,10 +100,27 @@ void runController(void*) {
         if (statusRequested) {
             (void)commsTask::publishActuatorStatus(cubeSatLink::encodeActuatorStatus(actuators::diagnostics(actuators::getStatus())));
         }
-        const auto manual = controller.readManualSetpoints(HAL_GetTick());
         telem.mode = static_cast<std::uint8_t>(controller.getMode());
+#ifdef CUBESAT_IMU_ENABLED
+        imu::Sample imuSample{};
+        const bool imuValid = imu::readLatest(imuSample);
+        imu::EulerAnglesCdeg angles{};
+        if (imuValid && imuSample.hasQuaternion &&
+            imu::quaternionQ30ToEulerCdeg(imuSample.quaternionQ30, angles)) {
+            telem.pitchCdeg = angles.pitchCdeg;
+            telem.rollCdeg = angles.rollCdeg;
+            telem.yawCdeg = angles.yawCdeg;
+        } else {
+            telem.pitchCdeg = 0;
+            telem.rollCdeg = 0;
+            telem.yawCdeg = 0;
+        }
+#else
+        const auto manual = controller.readManualSetpoints(HAL_GetTick());
         telem.rollCdeg = manual ? manual->rollCdeg : 0;
         telem.pitchCdeg = manual ? manual->pitchCdeg : 0;
+        telem.yawCdeg = 0; // No measured yaw is available in this build.
+#endif
 
         light::setActive(controller.getMode() == Controller::Mode::Auto ||
                          controller.getMode() == Controller::Mode::Manual);
@@ -105,15 +128,14 @@ void runController(void*) {
         const bool lightValid = light::readLatest(lightSample);
         // Existing wire format has no validity field. Zero represents unavailable/dark;
         // control consumers must use readLatest and frontUsable instead.
-        for (unsigned i = 0; i < 4; ++i)
+        for (unsigned i = 0; i < cubeSatLink::numLDR; ++i)
             telem.ldrFront[i] = lightValid ? lightSample.raw.counts[i] : 0;
-        telem.yawCdeg = 0; // No measured yaw is available in this build.
 
         (void)commsTask::publishTelemetry(telem);
 
 #ifdef CUBESAT_IMU_ENABLED
         if ((loopCount % imuReportDivisor) == 0U) {
-            reportImu();
+            reportImu(imuSample, imuValid);
         }
 #endif
         ++loopCount;

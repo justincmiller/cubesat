@@ -32,6 +32,17 @@
  * delay_ms(unsigned long num_ms)
  * get_ms(unsigned long *count)
  */
+#ifdef EMPL_TARGET_STM32F4
+#include "stm32f4xx.h"
+#include "log.h"
+#include "board-st_discovery.h"
+#define i2c_write(a, b, c, d)   Sensors_I2C_WriteRegister(a, b, c, d)
+#define i2c_read(a, b, c, d)    Sensors_I2C_ReadRegister(a, b, c, d)
+#define delay_ms                mdelay
+#define get_ms                  get_tick_count
+#define log_i                   MPL_LOGI
+#define log_e                   MPL_LOGE
+#else
 #include <Arduino.h>
 #include "arduino_mpu9250_i2c.h"
 #include "arduino_mpu9250_clk.h"
@@ -41,6 +52,7 @@
 #define get_ms    arduino_get_clock_ms
 #define log_i     _MLPrintLog
 #define log_e     _MLPrintLog
+#endif
 
 /* These defines are copied from dmpDefaultMPU6050.c in the general MPL
  * releases. These defines may change for each DMP image, so be sure to modify

@@ -10,6 +10,7 @@ cases = {
     "manual_yaw": "-IController/Inc -Icommunications/Inc tests/manual_yaw.cpp Controller/Src/Controller.cpp communications/Src/CubeSatLink.cpp",
     "power_budget": "-IController/Inc -Icommunications/Inc tests/power_budget.cpp Controller/Src/PowerBudget.cpp Controller/Src/Controller.cpp",
     "light_processor": "-IController/Inc tests/light_processor.cpp Controller/Src/LightProcessor.cpp",
+    "imu_math": "-IController/Inc tests/imu_math.cpp Controller/Src/ImuMath.cpp",
     "wheel_control": "-IController/Inc tests/wheel_control.cpp Controller/Src/WheelControl.cpp",
     "wheel_task": "-Itests/wheel_stubs -IController/Inc -Icommunications/Inc tests/wheel_task.cpp Controller/Src/WheelControl.cpp Controller/Src/PowerBudget.cpp Controller/Src/power_guard.cpp Controller/Src/Controller.cpp",
     "wheel_driver": "-Itests/wheel_driver_stubs -IController/Inc -ICore/Inc tests/wheel_driver.cpp Controller/Src/WheelDriver.cpp",

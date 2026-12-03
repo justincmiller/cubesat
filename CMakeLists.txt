@@ -136,7 +136,7 @@ if(CUBESAT_ROLE STREQUAL "CONTROLLER" AND CUBESAT_MOTION_DRIVER_DIR)
     target_link_libraries(cubesat_motion_driver PRIVATE stm32cubemx)
 
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CUBESAT_MOTION_DRIVER_DIR}")
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Controller/Src/imu.cpp Controller/Src/motion_driver.cpp)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Controller/Src/imu.cpp Controller/Src/ImuMath.cpp Controller/Src/motion_driver.cpp)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
         CUBESAT_IMU_ENABLED
         CUBESAT_IMU_DMP=$<BOOL:${CUBESAT_IMU_DMP}>

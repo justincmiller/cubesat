@@ -1,3 +1,15 @@
+/**
+ * @file CubeSatLink.c
+ * @brief ESP32 CubeSat-side UDP <-> UART2 transparent bridge firmware.
+ *
+ * @details
+ * Configures the ESP32 as a Wi-Fi SoftAP (`CubeSat_UDP_AP`) and runs two
+ * FreeRTOS tasks that bidirectionally forward raw byte streams between a UDP
+ * socket and UART2 (connected to the onboard STM32 Nucleo flight controller).
+ * The most recent UDP sender address is latched as the active ground-station
+ * peer for downlink forwarding.
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -13,27 +25,59 @@
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
 
-#define WIFI_SSID          "CubeSat_UDP_AP"
-#define WIFI_PASS          "cubesat123"
-#define UDP_PORT           8888
-#define BUF_SIZE           512
+/* ============================================================================
+ * Configuration Macros
+ * ========================================================================== */
 
-/* Set to 1 to print received UDP/UART packets as hex dumps, or 0 to disable */
+/** @name Wi-Fi SoftAP & Network Configuration
+ * @{ */
+#define WIFI_SSID          "CubeSat_UDP_AP" /**< SoftAP SSID broadcast by the CubeSat ESP32. */
+#define WIFI_PASS          "cubesat123"     /**< WPA2-PSK passphrase (empty string selects open auth). */
+#define UDP_PORT           8888             /**< UDP port bound for uplink/downlink traffic. */
+#define BUF_SIZE           512              /**< Transfer buffer size in bytes for UDP and UART. */
+/** @} */
+
+/** @name Debug Hex-Dump Configuration
+ * @{ */
+/** @brief Set to 1 to log received UDP/UART packets as hex dumps, or 0 to disable. */
 #define ENABLE_RX_HEXDUMP  0
-#define HEXDUMP_MAX_BYTES  64
+#define HEXDUMP_MAX_BYTES  64               /**< Maximum number of bytes printed per hex dump. */
+/** @} */
 
-#define UART_PORT_NUM      UART_NUM_2
-#define UART_BAUD_RATE     115200
-#define UART_TX_PIN        GPIO_NUM_17
-#define UART_RX_PIN        GPIO_NUM_16
+/** @name UART2 Hardware Configuration
+ * @{ */
+#define UART_PORT_NUM      UART_NUM_2       /**< ESP-IDF UART peripheral connected to STM32. */
+#define UART_BAUD_RATE     115200           /**< UART2 baud rate in bps. */
+#define UART_TX_PIN        GPIO_NUM_17      /**< GPIO pin mapped to UART2 TX. */
+#define UART_RX_PIN        GPIO_NUM_16      /**< GPIO pin mapped to UART2 RX. */
+/** @} */
 
-static const char *TAG = "UDP_UART_BRIDGE";
+/* ============================================================================
+ * Module State
+ * ========================================================================== */
 
-static int s_udp_sock = -1;
-static struct sockaddr_in s_peer_addr = {0};
-static bool s_has_peer = false;
-static SemaphoreHandle_t s_peer_mutex = NULL;
+static const char *TAG = "UDP_UART_BRIDGE"; /**< ESP_LOG tag for this module. */
 
+static int s_udp_sock = -1;                 /**< Active UDP socket descriptor (-1 when closed). */
+static struct sockaddr_in s_peer_addr = {0};/**< Latched ground-station UDP peer address. */
+static bool s_has_peer = false;             /**< True once at least one UDP peer packet is received. */
+static SemaphoreHandle_t s_peer_mutex = NULL; /**< Mutex protecting @ref s_peer_addr and @ref s_has_peer. */
+
+/* ============================================================================
+ * Helper Functions
+ * ========================================================================== */
+
+/**
+ * @brief Logs a byte buffer as an uppercase hexadecimal dump via ESP_LOGI.
+ *
+ * @details
+ * Output is compiled out when @ref ENABLE_RX_HEXDUMP is 0. Buffers longer than
+ * @ref HEXDUMP_MAX_BYTES are truncated with a trailing ellipsis.
+ *
+ * @param[in] label Descriptive prefix printed before the byte count and hex data.
+ * @param[in] data  Pointer to the byte buffer to dump.
+ * @param[in] len   Number of valid bytes in @p data.
+ */
 static void log_hex_dump(const char *label, const uint8_t *data, size_t len)
 {
 #if ENABLE_RX_HEXDUMP
@@ -63,6 +107,13 @@ static void log_hex_dump(const char *label, const uint8_t *data, size_t len)
 #endif
 }
 
+/**
+ * @brief Initializes UART2 for communication with the STM32 Nucleo controller.
+ *
+ * @details
+ * Configures 115200 8N1 with hardware flow control disabled, installs RX/TX ring
+ * buffers of size `BUF_SIZE * 2`, and assigns @ref UART_TX_PIN and @ref UART_RX_PIN.
+ */
 static void uart2_init(void)
 {
     uart_config_t uart_config = {
@@ -80,6 +131,14 @@ static void uart2_init(void)
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
 }
 
+/**
+ * @brief Initializes the Wi-Fi driver in SoftAP mode and starts the access point.
+ *
+ * @details
+ * Delays 1500 ms before bringing up the radio to stagger peak current draw after
+ * boot. Configures the SoftAP with @ref WIFI_SSID and @ref WIFI_PASS (or open
+ * authentication if @ref WIFI_PASS is empty) and caps TX power to ~11 dBm.
+ */
 static void wifi_init_softap(void)
 {
     /* Stagger radio startup slightly after boot/peripheral init */
@@ -113,6 +172,21 @@ static void wifi_init_softap(void)
     ESP_LOGI(TAG, "SoftAP started. SSID:%s IP:192.168.4.1", WIFI_SSID);
 }
 
+/* ============================================================================
+ * FreeRTOS Tasks
+ * ========================================================================== */
+
+/**
+ * @brief FreeRTOS task that receives UDP datagrams and forwards them over UART2.
+ *
+ * @details
+ * Creates and binds a UDP socket on @ref UDP_PORT, then loops calling `recvfrom()`.
+ * Each incoming datagram updates the latched peer address (@ref s_peer_addr) under
+ * @ref s_peer_mutex and writes the raw payload to UART2. Automatically recreates
+ * the socket on receive errors.
+ *
+ * @param[in] pvParameters Unused FreeRTOS task parameter.
+ */
 static void udp_rx_task(void *pvParameters)
 {
     uint8_t rx_buf[BUF_SIZE];
@@ -176,6 +250,16 @@ static void udp_rx_task(void *pvParameters)
     vTaskDelete(NULL);
 }
 
+/**
+ * @brief FreeRTOS task that reads UART2 bytes and forwards them to the UDP peer.
+ *
+ * @details
+ * Polls UART2 with a 20 ms read timeout. When bytes arrive and both @ref s_udp_sock
+ * and a latched peer (@ref s_has_peer) are available, sends the payload as a UDP
+ * datagram to @ref s_peer_addr.
+ *
+ * @param[in] pvParameters Unused FreeRTOS task parameter.
+ */
 static void uart_tx_task(void *pvParameters)
 {
     uint8_t uart_buf[BUF_SIZE];
@@ -203,6 +287,18 @@ static void uart_tx_task(void *pvParameters)
     vTaskDelete(NULL);
 }
 
+/* ============================================================================
+ * Application Entry Point
+ * ========================================================================== */
+
+/**
+ * @brief ESP-IDF application entry point for the CubeSat link bridge.
+ *
+ * @details
+ * Initializes NVS flash (erasing and re-initializing if no free pages or a new
+ * NVS version is detected), creates @ref s_peer_mutex, initializes UART2 and the
+ * Wi-Fi SoftAP, and spawns @ref udp_rx_task and @ref uart_tx_task.
+ */
 void app_main(void)
 {
     esp_err_t ret = nvs_flash_init();
