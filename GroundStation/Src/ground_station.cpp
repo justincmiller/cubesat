@@ -132,7 +132,7 @@ void PrintHelp(const ConsoleState& state) {
         "  Telemetry & Diagnostics:\r\n"
         "    logs [n] | log [n]    Show last n telemetry logs (max %u, default all)\r\n"
         "    clear                 Clear stored telemetry logs\r\n"
-        "    stats                 Print UART6 link & task statistics\r\n"
+        "    stats                 Print USART1 link & task statistics\r\n"
         "    last                  Print link stats + most recent telemetry\r\n"
         "\r\n",
         static_cast<unsigned>(kTelemLogCapacity)

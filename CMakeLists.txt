@@ -91,6 +91,38 @@ target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
 )
 
+set(CUBESAT_MOTION_DRIVER_DIR "" CACHE PATH "MotionDriver 6.12 core/driver/eMPL directory")
+option(CUBESAT_IMU_DMP "Use the DMP instead of raw FIFO for IMU bring-up" ON)
+
+if(CUBESAT_ROLE STREQUAL "CONTROLLER" AND CUBESAT_MOTION_DRIVER_DIR)
+    foreach(file IN ITEMS inv_mpu.c inv_mpu.h inv_mpu_dmp_motion_driver.c
+                          inv_mpu_dmp_motion_driver.h dmpKey.h dmpmap.h)
+        if(NOT EXISTS "${CUBESAT_MOTION_DRIVER_DIR}/${file}")
+            message(FATAL_ERROR "MotionDriver 6.12 file missing: ${CUBESAT_MOTION_DRIVER_DIR}/${file}")
+        endif()
+    endforeach()
+
+    add_library(cubesat_motion_driver OBJECT
+        "${CUBESAT_MOTION_DRIVER_DIR}/inv_mpu.c"
+        "${CUBESAT_MOTION_DRIVER_DIR}/inv_mpu_dmp_motion_driver.c"
+    )
+    target_include_directories(cubesat_motion_driver PRIVATE Controller/Inc/motion_driver_port)
+    # Select the MPU-9250's motion core for six-axis operation with the compass disabled.
+    target_compile_definitions(cubesat_motion_driver
+        PUBLIC EMPL_TARGET_STM32F4
+        PRIVATE MPU6500
+    )
+    target_link_libraries(cubesat_motion_driver PRIVATE stm32cubemx)
+
+    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CUBESAT_MOTION_DRIVER_DIR}")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Controller/Src/imu.cpp Controller/Src/motion_driver.cpp)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        CUBESAT_IMU_ENABLED
+        CUBESAT_IMU_DMP=$<BOOL:${CUBESAT_IMU_DMP}>
+    )
+    target_link_libraries(${CMAKE_PROJECT_NAME} cubesat_motion_driver)
+endif()
+
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 

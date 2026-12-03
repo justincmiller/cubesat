@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Initializes the Ground Station communications task, queues, and UART6 link.
+ * @brief Initializes the Ground Station communications task, queues, and USART1 link.
  * @note Call once after osKernelInitialize() and before osKernelStart().
  */
 void GsCommsTask_Init(void);
@@ -43,7 +43,7 @@ void GsCommsTask_OnUartError(UART_HandleTypeDef* huart);
 namespace GsCommsTask {
 
 /**
- * @brief Runtime diagnostics snapshot for the Ground Station UART6 link.
+ * @brief Runtime diagnostics snapshot for the Ground Station USART1 link.
  */
 struct Stats {
     std::uint32_t rx_telem{0U};               ///< Total valid Telemetry packets received.
@@ -57,7 +57,7 @@ struct Stats {
 };
 
 /**
- * @brief Enqueues a CommandPayload to be transmitted over UART6 to the CubeSat.
+ * @brief Enqueues a CommandPayload to be transmitted over USART1 to the CubeSat.
  * @param cmd Command payload to send.
  * @return true if queued, false if the TX queue is full or not initialized.
  */

@@ -30,7 +30,7 @@ static_assert(
 
 /* Communication Parameters */
 constexpr std::size_t kCommsStackWords     = 512U; // Number of words for the Communications Stack
-constexpr UBaseType_t kCommsPriority       = static_cast<UBaseType_t>(osPriorityNormal); // Priority of the Communications Task 
+constexpr UBaseType_t kCommsPriority       = static_cast<UBaseType_t>(osPriorityNormal); // Priority of the Communications Task
 constexpr UBaseType_t kCmdQueueLength      = 16U; // Length of the Command Queue
 constexpr std::size_t kMaxPacketsPerCycle  = 8U; // Maximum number of packets to process per cycle
 constexpr TickType_t kTelemetryPeriodTicks = pdMS_TO_TICKS(200U); // Period of the Telemetry Task
@@ -39,7 +39,7 @@ constexpr std::uint32_t kFrameTimeoutTicks = pdMS_TO_TICKS(25U); // Timeout for 
 
 
 // CommsTask is the sole transmitter on g_link, so no internal TX mutex is needed.
-CubeSatLink::UartLink g_link{huart6, /*use_tx_mutex=*/false};
+CubeSatLink::UartLink g_link{huart1, /*use_tx_mutex=*/false};
 
 bool g_initialized = false;
 TaskHandle_t g_comms_task_handle = nullptr;

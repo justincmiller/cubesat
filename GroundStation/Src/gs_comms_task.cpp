@@ -1,6 +1,6 @@
 /**
  * @file gs_comms_task.cpp
- * @brief FreeRTOS task managing Ground Station CubeSatLink UART6 command TX and telemetry/ack RX.
+ * @brief FreeRTOS task managing Ground Station CubeSatLink USART1 command TX and telemetry/ack RX.
  */
 #include "gs_comms_task.h"
 
@@ -39,7 +39,7 @@ constexpr TickType_t kTxTimeoutTicks       = pdMS_TO_TICKS(50U);
 constexpr std::uint32_t kFrameTimeoutTicks = pdMS_TO_TICKS(25U);
 
 // GsCommsTask is the sole transmitter on g_link, so no internal TX mutex is needed.
-CubeSatLink::UartLink g_link{huart6, /*use_tx_mutex=*/false};
+CubeSatLink::UartLink g_link{huart1, /*use_tx_mutex=*/false};
 
 bool g_initialized = false;
 TaskHandle_t g_comms_task_handle = nullptr;
