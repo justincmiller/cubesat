@@ -6,25 +6,25 @@ namespace wheel {
 // Pure command lifetime, ramp and reversal policy; caller owns synchronization.
 class WheelControl {
 public:
-    WheelControl(const Config& config, bool hardware_ready) noexcept;
-    [[nodiscard]] bool SetPermission(bool enabled, std::uint32_t generation) noexcept;
-    [[nodiscard]] bool Validate(const Request& request, std::uint32_t now) const noexcept;
-    [[nodiscard]] bool Submit(const Request& request, std::uint32_t now) noexcept;
-    [[nodiscard]] std::int16_t Advance(std::uint32_t now) noexcept;
-    void Applied(std::int16_t duty, std::uint32_t now) noexcept;
-    void Discard() noexcept;
-    void LatchFault(Fault fault) noexcept;
-    [[nodiscard]] bool ClearFault() noexcept;
-    [[nodiscard]] bool Enabled() const noexcept { return enabled_; }
-    [[nodiscard]] Status GetStatus() const noexcept { return status_; }
-    void SetWaitingForPower(bool waiting) noexcept { status_.waiting_for_power = waiting; }
-    void SetPowerDenied(bool denied) noexcept { status_.power_denied = denied; }
+    WheelControl(const Config& config, bool hardwareReady) noexcept;
+    [[nodiscard]] bool setPermission(bool enabled, std::uint32_t generation) noexcept;
+    [[nodiscard]] bool validate(const Request& request, std::uint32_t now) const noexcept;
+    [[nodiscard]] bool submit(const Request& request, std::uint32_t now) noexcept;
+    [[nodiscard]] std::int16_t advance(std::uint32_t now) noexcept;
+    void applied(std::int16_t duty, std::uint32_t now) noexcept;
+    void discard() noexcept;
+    void latchFault(Fault fault) noexcept;
+    [[nodiscard]] bool clearFault() noexcept;
+    [[nodiscard]] bool enabled() const noexcept { return mEnabled; }
+    [[nodiscard]] Status getStatus() const noexcept { return mStatus; }
+    void setWaitingForPower(bool waiting) noexcept { mStatus.waitingForPower = waiting; }
+    void setPowerDenied(bool denied) noexcept { mStatus.powerDenied = denied; }
 private:
-    Config config_;
-    Status status_{};
-    bool enabled_{};
-    std::optional<Request> request_{};
-    int last_sign_{};
-    std::uint32_t zero_since_{};
+    Config mConfig;
+    Status mStatus{};
+    bool mEnabled{};
+    std::optional<Request> mRequest{};
+    int mLastSign{};
+    std::uint32_t mZeroSince{};
 };
 }

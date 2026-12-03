@@ -1,0 +1,161 @@
+
+#include "../GroundStation/Src/ground_station.cpp"
+#include <cstdio>
+#include <string_view>
+#include <vector>
+
+namespace {
+using cubeSatLink::CmdId;
+std::vector<cubeSatLink::CommandPayload> commands;
+std::optional<cubeSatLink::TelemetryPayload> nextTelem;
+
+void deliverByte(std::uint8_t byte, std::uint32_t error = HAL_UART_ERROR_NONE) {
+    assert(huart2.RxState == HAL_UART_STATE_BUSY_RX);
+    assert(huart2.rxTarget != nullptr);
+    *huart2.rxTarget = byte;
+    huart2.RxState = HAL_UART_STATE_READY;
+    huart2.ErrorCode = error;
+    GroundStation_OnConsoleRxCplt();
+    if (error != HAL_UART_ERROR_NONE) GroundStation_OnConsoleError();
+    assert(huart2.RxState == HAL_UART_STATE_BUSY_RX);
+}
+
+void deliver(std::string_view bytes) {
+    for (const auto byte : bytes) deliverByte(static_cast<std::uint8_t>(byte));
+}
+
+void startConsole() {
+    commands.clear();
+    consoleTx.clear();
+    nextTelem.reset();
+    gConsoleRxLossPending = false;
+    huart2 = {};
+    tick = 0U;
+    rxArms = 0U;
+    GroundStation_Init();
+    try {
+        consoleEntry(nullptr);
+        assert(false);
+    } catch (const EndCycle&) {
+    }
+    assert(huart2.RxState == HAL_UART_STATE_BUSY_RX);
+}
+
+void drainAll() {
+    while (gConsoleRxQueue->count != 0U) drainConsoleInput(gConsoleState);
+}
+
+void checkCommands(std::initializer_list<CmdId> ids) {
+    assert(ids.size() == commands.size());
+    std::size_t index = 0;
+    for (const auto command : ids) {
+        assert(commands[index++].cmdId == static_cast<std::uint8_t>(command));
+    }
+}
+
+void checkPasteWhilePrinting() {
+    startConsole();
+    consoleTx.clear();
+    nextTelem.emplace();
+    duringConsoleTx = [] {
+        deliver("ping\r\nmode 3\r\nmode 2\nmode 1\rmode 3\r\n");
+    };
+    drainLinkRx(gConsoleState);
+    assert(gConsoleRxQueue->count > 0U);
+    drainAll();
+    checkCommands({CmdId::Ping, CmdId::SetMode, CmdId::SetMode, CmdId::SetMode, CmdId::SetMode});
+    assert(commands[1].arg0 == 3U && commands[2].arg0 == 2U &&
+           commands[3].arg0 == 1U && commands[4].arg0 == 3U);
+    consoleTx.clear();
+    deliver("ping\r\n");
+    drainAll();
+    assert(consoleTx.find("> ") == consoleTx.rfind("> "));
+    assert(consoleTx.find("> ") != std::string::npos);
+}
+
+void checkOverflowAndBudget() {
+    startConsole();
+    deliver("ping\r\n");
+    deliver(std::string(consoleRxQueueLength - 10U, '\x01'));
+    deliver("mode");
+    assert(gConsoleRxQueue->count == consoleRxQueueLength);
+    deliver("x");
+    assert(gConsoleRxLossPending);
+    drainConsoleInput(gConsoleState);
+    assert(gConsoleRxQueue->count == consoleRxQueueLength - maxConsoleRxBytesPerCycle);
+    deliver(" 2\r\nping\r\n");
+    drainAll();
+    checkCommands({CmdId::Ping, CmdId::Ping});
+    assert(consoleTx.find("Re-enter command.") != std::string::npos);
+}
+
+void checkUartErrors() {
+    startConsole();
+    deliver("mode ");
+    const auto previousArms = rxArms;
+    deliverByte('2', HAL_UART_ERROR_ORE);
+    assert(rxArms == previousArms + 1U);
+    deliver("2\r\nmode 1\r\n");
+    drainAll();
+    checkCommands({CmdId::SetMode});
+    assert(commands[0].arg0 == 1U);
+
+    deliver("mode ");
+    const auto armsBeforeNonBlockingError = rxArms;
+    GroundStation_OnConsoleError();
+    assert(rxArms == armsBeforeNonBlockingError);
+    deliver("3\r\nping\n");
+    drainAll();
+    checkCommands({CmdId::SetMode, CmdId::Ping});
+}
+
+void checkLengthAndEditing() {
+    startConsole();
+    deliver("mode 2");
+    deliver(std::string(cmdLineMaxLen, ' '));
+    deliver("\r\nmodex\x7f 3\r\n");
+    drainAll();
+    checkCommands({CmdId::SetMode});
+    assert(commands[0].arg0 == 3U);
+    assert(consoleTx.find("Re-enter command.") != std::string::npos);
+}
+void checkYawConsole() {
+    startConsole();
+    deliver("mode 2\r\nyaw 100\r\nyaw -250\r\nyaw 0\r\n");
+    drainAll();
+    checkCommands({CmdId::SetMode, CmdId::ManualYaw, CmdId::ManualYaw, CmdId::ManualYaw});
+    assert(commands[1].arg0 == 0 && commands[1].arg1 == 100);
+    assert(commands[2].arg1 == -250 && commands[3].arg1 == 0);
+    commands.clear();
+    deliver("yaw 251\nyaw -251\nyaw nope\nyaw 1 2\nyaw\nyaw 99999999999999999999999999\n");
+    drainAll();
+    assert(commands.empty());
+    deliver("yaw 250\n"); drainAll();
+    checkCommands({CmdId::ManualYaw});
+    assert(commands[0].arg1 == 250);
+}
+} // namespace
+
+namespace gsCommsTask {
+bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept {
+    commands.push_back(cmd);
+    return true;
+}
+std::optional<cubeSatLink::TelemetryPayload> receiveTelemetry(TickType_t) noexcept {
+    const auto result = nextTelem;
+    nextTelem.reset();
+    return result;
+}
+std::optional<cubeSatLink::CommandPayload> receiveAck(TickType_t) noexcept { return std::nullopt; }
+Stats getStats() noexcept { return {}; }
+} // namespace GsCommsTask
+
+int main() {
+    checkPasteWhilePrinting();
+    checkOverflowAndBudget();
+    checkUartErrors();
+    checkLengthAndEditing();
+    checkYawConsole();
+    std::puts("GroundStation console host tests passed: paste during telemetry, CRLF, RX queue overflow, UART recovery, overlength rejection, and backspace.");
+}
+

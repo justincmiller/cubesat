@@ -6,122 +6,122 @@
 using namespace power;
 namespace {
 // Synthetic fixture only. These are NOT hardware current limits or calibration.
-Config Fixture() {
+Config fixture() {
     return {2500, 400, 600, {1000, 700, 700}, {100, 200, 200}, true, power::Policy::CurrentBudget};
 }
-void CheckConfiguration() {
-    auto invalid = Fixture(); invalid.bounds_verified = false;
+void checkConfiguration() {
+    auto invalid = fixture(); invalid.boundsVerified = false;
     PowerBudget unconfigured(invalid);
-    unconfigured.SetMotionAllowed(true);
-    assert(!unconfigured.TryStart(Load::Wheel, 0));
-    auto config = Fixture();
-    config.bounds_verified = false;
-    assert(!PowerBudget(config).GetStatus().configured);
-    config = Fixture(); config.ceiling_ma = 3000;
-    assert(!PowerBudget(config).GetStatus().configured);
-    config = Fixture(); config.baseline_ma = std::numeric_limits<std::uint32_t>::max();
-    assert(!PowerBudget(config).GetStatus().configured);
-    config = Fixture(); config.maximum_activity_ms[0] = 0;
-    assert(!PowerBudget(config).GetStatus().configured);
-    config = Fixture(); config.additional_ma[0] = 0;
-    assert(!PowerBudget(config).GetStatus().configured);
+    unconfigured.setMotionAllowed(true);
+    assert(!unconfigured.tryStart(Load::Wheel, 0));
+    auto config = fixture();
+    config.boundsVerified = false;
+    assert(!PowerBudget(config).getStatus().configured);
+    config = fixture(); config.ceilingMa = 3000;
+    assert(!PowerBudget(config).getStatus().configured);
+    config = fixture(); config.baselineMa = std::numeric_limits<std::uint32_t>::max();
+    assert(!PowerBudget(config).getStatus().configured);
+    config = fixture(); config.maximumActivityMs[0] = 0;
+    assert(!PowerBudget(config).getStatus().configured);
+    config = fixture(); config.additionalMa[0] = 0;
+    assert(!PowerBudget(config).getStatus().configured);
 }
-void CheckAdmissionAndRelease() {
-    PowerBudget budget(Fixture());
-    assert(budget.GetStatus().reserved_ma == 1000); // RF reserve is always present
-    assert(!budget.TryStart(Load::Wheel, 0)); // startup inhibited
-    budget.SetMotionAllowed(true);
-    assert(!budget.TryStart(static_cast<Load>(99), 0));
-    assert(budget.TryStart(Load::Wheel, 0));
-    assert(!budget.TryStart(Load::LeftServo, 1)); // overlap exceeds budget
-    assert(!budget.TryStart(Load::Wheel, 50)); // duplicate cannot renew timer
-    budget.ConfirmStopped(Load::Wheel, 0);
-    budget.ConfirmStopped(Load::Wheel, 0); // duplicate stop cannot underflow accounting
-    assert(budget.TryStart(Load::LeftServo, 2));
-    assert(budget.TryStart(Load::RightServo, 2));
-    assert(budget.GetStatus().reserved_ma == 2400);
-    assert(!budget.TryStart(Load::Wheel, 3));
-    budget.ConfirmStopped(Load::LeftServo, 0);
-    budget.ConfirmStopped(Load::RightServo, 0);
-    assert(budget.GetStatus().reserved_ma == 1000);
-    auto exact = Fixture(); exact.additional_ma[0] = 1500;
-    PowerBudget boundary(exact); boundary.SetMotionAllowed(true);
-    assert(boundary.TryStart(Load::Wheel, 0)); // at the configured derated ceiling
-    exact.additional_ma[0] = std::numeric_limits<std::uint32_t>::max();
-    PowerBudget overflow(exact); overflow.SetMotionAllowed(true);
-    assert(!overflow.TryStart(Load::Wheel, 0));
+void checkAdmissionAndRelease() {
+    PowerBudget budget(fixture());
+    assert(budget.getStatus().reservedMa == 1000); // RF reserve is always present
+    assert(!budget.tryStart(Load::Wheel, 0)); // startup inhibited
+    budget.setMotionAllowed(true);
+    assert(!budget.tryStart(static_cast<Load>(99), 0));
+    assert(budget.tryStart(Load::Wheel, 0));
+    assert(!budget.tryStart(Load::LeftServo, 1)); // overlap exceeds budget
+    assert(!budget.tryStart(Load::Wheel, 50)); // duplicate cannot renew timer
+    budget.confirmStopped(Load::Wheel, 0);
+    budget.confirmStopped(Load::Wheel, 0); // duplicate stop cannot underflow accounting
+    assert(budget.tryStart(Load::LeftServo, 2));
+    assert(budget.tryStart(Load::RightServo, 2));
+    assert(budget.getStatus().reservedMa == 2400);
+    assert(!budget.tryStart(Load::Wheel, 3));
+    budget.confirmStopped(Load::LeftServo, 0);
+    budget.confirmStopped(Load::RightServo, 0);
+    assert(budget.getStatus().reservedMa == 1000);
+    auto exact = fixture(); exact.additionalMa[0] = 1500;
+    PowerBudget boundary(exact); boundary.setMotionAllowed(true);
+    assert(boundary.tryStart(Load::Wheel, 0)); // at the configured derated ceiling
+    exact.additionalMa[0] = std::numeric_limits<std::uint32_t>::max();
+    PowerBudget overflow(exact); overflow.setMotionAllowed(true);
+    assert(!overflow.tryStart(Load::Wheel, 0));
 }
-void CheckTimeoutAndRecovery() {
-    PowerBudget budget(Fixture()); budget.SetMotionAllowed(true);
-    assert(budget.TryStart(Load::Wheel, 100));
-    assert(budget.CanContinue(Load::Wheel, 199));
-    assert(!budget.TryStart(Load::Wheel, 199));
-    assert(!budget.CanContinue(Load::Wheel, 200));
-    assert(budget.GetStatus().fault == Fault::ActivityTimeout);
-    assert(budget.GetStatus().reserved_ma == 2000); // expiration does not prove a stopped motor
-    budget.SetMotionAllowed(false);
-    assert(!budget.ClearFault()); // output still outstanding
-    budget.ConfirmStopped(Load::Wheel, 0);
-    assert(budget.ClearFault());
-    assert(!budget.TryStart(Load::Wheel, 201)); // recovery does not enable motion
-    budget.SetMotionAllowed(true);
-    assert(budget.TryStart(Load::Wheel, 202));
-    assert(!budget.ClearFault()); // cannot recover while enabled
+void checkTimeoutAndRecovery() {
+    PowerBudget budget(fixture()); budget.setMotionAllowed(true);
+    assert(budget.tryStart(Load::Wheel, 100));
+    assert(budget.canContinue(Load::Wheel, 199));
+    assert(!budget.tryStart(Load::Wheel, 199));
+    assert(!budget.canContinue(Load::Wheel, 200));
+    assert(budget.getStatus().fault == Fault::ActivityTimeout);
+    assert(budget.getStatus().reservedMa == 2000); // expiration does not prove a stopped motor
+    budget.setMotionAllowed(false);
+    assert(!budget.clearFault()); // output still outstanding
+    budget.confirmStopped(Load::Wheel, 0);
+    assert(budget.clearFault());
+    assert(!budget.tryStart(Load::Wheel, 201)); // recovery does not enable motion
+    budget.setMotionAllowed(true);
+    assert(budget.tryStart(Load::Wheel, 202));
+    assert(!budget.clearFault()); // cannot recover while enabled
 }
-void CheckTransitionAndWrap() {
-    PowerBudget budget(Fixture()); budget.SetMotionAllowed(true);
+void checkTransitionAndWrap() {
+    PowerBudget budget(fixture()); budget.setMotionAllowed(true);
     constexpr auto max = std::numeric_limits<std::uint32_t>::max();
-    assert(budget.TryStart(Load::Wheel, max - 50));
-    assert(budget.CanContinue(Load::Wheel, 48));
-    assert(!budget.CanContinue(Load::Wheel, 49));
-    PowerBudget modes(Fixture()); modes.SetMotionAllowed(true);
-    assert(modes.TryStart(Load::Wheel, 0));
-    modes.SetMotionAllowed(false); modes.SetMotionAllowed(true);
-    assert(!modes.CanContinue(Load::Wheel, 1)); // rapid wake cannot revive old permission
-    assert(!modes.TryStart(Load::Wheel, 1));
-    modes.ConfirmStopped(Load::Wheel, 0);
-    assert(modes.TryStart(Load::Wheel, 2));
+    assert(budget.tryStart(Load::Wheel, max - 50));
+    assert(budget.canContinue(Load::Wheel, 48));
+    assert(!budget.canContinue(Load::Wheel, 49));
+    PowerBudget modes(fixture()); modes.setMotionAllowed(true);
+    assert(modes.tryStart(Load::Wheel, 0));
+    modes.setMotionAllowed(false); modes.setMotionAllowed(true);
+    assert(!modes.canContinue(Load::Wheel, 1)); // rapid wake cannot revive old permission
+    assert(!modes.tryStart(Load::Wheel, 1));
+    modes.confirmStopped(Load::Wheel, 0);
+    assert(modes.tryStart(Load::Wheel, 2));
 }
-void CheckSafeClearsManual() {
+void checkSafeClearsManual() {
     Controller controller;
-    assert(controller.HandleCommand({0x10, 2, 0}, 0, 0));
-    assert(controller.HandleCommand({0x11, 10, 20}, 1, 1));
-    assert(controller.ReadManualSetpoints(1));
-    controller.EnterSafe(2);
-    assert(controller.GetMode() == Controller::Mode::Safe);
-    assert(!controller.ReadManualSetpoints(2));
+    assert(controller.handleCommand({0x10, 2, 0}, 0, 0));
+    assert(controller.handleCommand({0x11, 10, 20}, 1, 1));
+    assert(controller.readManualSetpoints(1));
+    controller.enterSafe(2);
+    assert(controller.getMode() == Controller::Mode::Safe);
+    assert(!controller.readManualSetpoints(2));
 }
-void CheckStaggeredDefaults() {
+void checkStaggeredDefaults() {
     PowerBudget budget;
-    assert(budget.GetStatus().configured);
-    assert(!budget.GetStatus().current_estimate_valid);
-    assert(budget.RequestStart(Load::Wheel, 0) == StartResult::Denied); // Sleep/startup
-    budget.SetMotionAllowed(true);
-    assert(budget.RequestStart(Load::Wheel, 0) == StartResult::Granted);
-    assert(budget.RequestStart(Load::LeftServo, 1) == StartResult::Waiting);
-    assert(budget.RequestStart(Load::RightServo, 1) == StartResult::Waiting);
-    budget.ConfirmStopped(Load::Wheel, 20);
-    budget.ConfirmStopped(Load::Wheel, 50); // duplicate cannot restart settling timer
-    assert(budget.RequestStart(Load::LeftServo, 119) == StartResult::Waiting);
-    assert(budget.RequestStart(Load::LeftServo, 120) == StartResult::Granted);
-    assert(budget.RequestStart(Load::RightServo, 120) == StartResult::Waiting);
-    budget.ConfirmStopped(Load::LeftServo, 130);
-    assert(budget.RequestStart(Load::RightServo, 230) == StartResult::Granted);
-    assert(budget.GetStatus().reserved_ma == 0); // no fabricated current estimate
+    assert(budget.getStatus().configured);
+    assert(!budget.getStatus().currentEstimateValid);
+    assert(budget.requestStart(Load::Wheel, 0) == StartResult::Denied); // Sleep/startup
+    budget.setMotionAllowed(true);
+    assert(budget.requestStart(Load::Wheel, 0) == StartResult::Granted);
+    assert(budget.requestStart(Load::LeftServo, 1) == StartResult::Waiting);
+    assert(budget.requestStart(Load::RightServo, 1) == StartResult::Waiting);
+    budget.confirmStopped(Load::Wheel, 20);
+    budget.confirmStopped(Load::Wheel, 50); // duplicate cannot restart settling timer
+    assert(budget.requestStart(Load::LeftServo, 119) == StartResult::Waiting);
+    assert(budget.requestStart(Load::LeftServo, 120) == StartResult::Granted);
+    assert(budget.requestStart(Load::RightServo, 120) == StartResult::Waiting);
+    budget.confirmStopped(Load::LeftServo, 130);
+    assert(budget.requestStart(Load::RightServo, 230) == StartResult::Granted);
+    assert(budget.getStatus().reservedMa == 0); // no fabricated current estimate
 
     PowerBudget wrapped;
-    wrapped.SetMotionAllowed(true);
+    wrapped.setMotionAllowed(true);
     constexpr auto max = std::numeric_limits<std::uint32_t>::max();
-    assert(wrapped.TryStart(Load::Wheel, max - 30));
-    wrapped.ConfirmStopped(Load::Wheel, max - 20);
-    assert(wrapped.RequestStart(Load::LeftServo, 78) == StartResult::Waiting);
-    assert(wrapped.RequestStart(Load::LeftServo, 79) == StartResult::Granted);
-    wrapped.Poll(1079);
-    assert(wrapped.GetStatus().fault == Fault::ActivityTimeout);
+    assert(wrapped.tryStart(Load::Wheel, max - 30));
+    wrapped.confirmStopped(Load::Wheel, max - 20);
+    assert(wrapped.requestStart(Load::LeftServo, 78) == StartResult::Waiting);
+    assert(wrapped.requestStart(Load::LeftServo, 79) == StartResult::Granted);
+    wrapped.poll(1079);
+    assert(wrapped.getStatus().fault == Fault::ActivityTimeout);
 }
 }
 int main() {
-    CheckConfiguration(); CheckAdmissionAndRelease(); CheckTimeoutAndRecovery();
-    CheckTransitionAndWrap(); CheckSafeClearsManual();
-    CheckStaggeredDefaults();
+    checkConfiguration(); checkAdmissionAndRelease(); checkTimeoutAndRecovery();
+    checkTransitionAndWrap(); checkSafeClearsManual();
+    checkStaggeredDefaults();
 }

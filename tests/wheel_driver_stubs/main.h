@@ -4,12 +4,12 @@ struct TIM_TypeDef { std::uint32_t CR1{}, CCER{}, CCR1{}, CCR3{}, EGR{}; };
 struct GPIO_TypeDef { std::uint32_t BSRR{}, MODER{}; };
 struct RCC_TypeDef { std::uint32_t APB1ENR{}, CFGR{}; };
 inline TIM_TypeDef tim2, tim4;
-inline GPIO_TypeDef gpio_b, gpio_c;
+inline GPIO_TypeDef gpioB, gpioC;
 inline RCC_TypeDef rcc;
 inline auto TIM2 = &tim2;
 inline auto TIM4 = &tim4;
-inline auto GPIOB = &gpio_b;
-inline auto GPIOC = &gpio_c;
+inline auto GPIOB = &gpioB;
+inline auto GPIOC = &gpioC;
 inline auto RCC = &rcc;
 constexpr std::uint32_t GPIO_PIN_6 = 1U << 6, GPIO_PIN_7 = 1U << 7, GPIO_PIN_10 = 1U << 10;
 constexpr std::uint32_t RCC_APB1ENR_TIM2EN = 1, RCC_APB1ENR_TIM4EN = 4, RCC_CFGR_PPRE1 = 0x1c00;
@@ -24,11 +24,11 @@ struct TIM_HandleTypeDef { TIM_TypeDef* Instance{}; TimerInit Init{}; };
 struct TIM_OC_InitTypeDef { unsigned OCMode{}, Pulse{}, OCPolarity{}, OCFastMode{}; };
 struct GPIO_InitTypeDef { unsigned Pin{}, Mode{}, Pull{}, Speed{}, Alternate{}; };
 constexpr int HAL_OK = 0;
-inline bool fail_timer;
-inline std::uint32_t driver_now, pclk1 = 42000000;
-inline std::uint32_t HAL_GetTick() { return driver_now; }
+inline bool failTimer;
+inline std::uint32_t driverNow, pclk1 = 42000000;
+inline std::uint32_t HAL_GetTick() { return driverNow; }
 inline std::uint32_t HAL_RCC_GetPCLK1Freq() { return pclk1; }
-inline int HAL_TIM_PWM_Init(TIM_HandleTypeDef*) { return fail_timer ? 1 : HAL_OK; }
+inline int HAL_TIM_PWM_Init(TIM_HandleTypeDef*) { return failTimer ? 1 : HAL_OK; }
 inline int HAL_TIM_PWM_ConfigChannel(TIM_HandleTypeDef*, TIM_OC_InitTypeDef*, unsigned) { return HAL_OK; }
 inline void HAL_GPIO_Init(GPIO_TypeDef*, GPIO_InitTypeDef*) {}
 inline void HAL_GPIO_WritePin(GPIO_TypeDef*, unsigned, unsigned) {}

@@ -1,137 +1,137 @@
 #include "CubeSatLink_uart.h"
 #include "task.h"
 
-namespace CubeSatLink {
+namespace cubeSatLink {
 
-UartLink::UartLink(UART_HandleTypeDef& huart, bool use_tx_mutex) noexcept
-    : huart_(huart), use_tx_mutex_(use_tx_mutex) {}
+UartLink::UartLink(UART_HandleTypeDef& huart, bool useTxMutex) noexcept
+    : mHuart(huart), mUseTxMutex(useTxMutex) {}
 
-bool UartLink::init(std::size_t rx_stream_bytes, std::size_t rx_trigger_bytes) noexcept {
-    if (rx_stream_bytes == 0U || rx_trigger_bytes == 0U || rx_trigger_bytes > rx_stream_bytes) {
+bool UartLink::init(std::size_t rxStreamBytes, std::size_t rxTriggerBytes) noexcept {
+    if (rxStreamBytes == 0U || rxTriggerBytes == 0U || rxTriggerBytes > rxStreamBytes) {
         return false;
     }
 
-    if (rx_stream_ == nullptr) {
-        rx_stream_ = xStreamBufferCreate(rx_stream_bytes, rx_trigger_bytes);
-        if (rx_stream_ == nullptr) {
+    if (mRxStream == nullptr) {
+        mRxStream = xStreamBufferCreate(rxStreamBytes, rxTriggerBytes);
+        if (mRxStream == nullptr) {
             return false;
         }
     } else {
-        xStreamBufferReset(rx_stream_);
+        xStreamBufferReset(mRxStream);
     }
 
-    if (use_tx_mutex_ && (tx_mutex_ == nullptr)) {
-        tx_mutex_ = xSemaphoreCreateMutex();
-        if (tx_mutex_ == nullptr) {
+    if (mUseTxMutex && (mTxMutex == nullptr)) {
+        mTxMutex = xSemaphoreCreateMutex();
+        if (mTxMutex == nullptr) {
             return false;
         }
     }
 
-    parser_.reset();
+    mParser.reset();
     return true;
 }
 
-bool UartLink::start_rx() noexcept {
+bool UartLink::startRx() noexcept {
     return HAL_UART_Receive_IT(
-               &huart_,
-               reinterpret_cast<std::uint8_t*>(&rx_byte_),
+               &mHuart,
+               reinterpret_cast<std::uint8_t*>(&mRxByte),
                1U
            ) == HAL_OK;
 }
 
-void UartLink::on_rx_isr(UART_HandleTypeDef* huart) noexcept {
-    if ((huart == nullptr) || (huart->Instance != huart_.Instance) || (rx_stream_ == nullptr)) {
+void UartLink::onRxIsr(UART_HandleTypeDef* huart) noexcept {
+    if ((huart == nullptr) || (huart->Instance != mHuart.Instance) || (mRxStream == nullptr)) {
         return;
     }
 
-    BaseType_t higher_priority_task_woken = pdFALSE;
+    BaseType_t higherPriorityTaskWoken = pdFALSE;
     (void)xStreamBufferSendFromISR(
-        rx_stream_,
-        &rx_byte_,
-        sizeof(rx_byte_),
-        &higher_priority_task_woken
+        mRxStream,
+        &mRxByte,
+        sizeof(mRxByte),
+        &higherPriorityTaskWoken
     );
 
     // Re-arm immediately for the next incoming byte on this UART peripheral.
-    (void)HAL_UART_Receive_IT(&huart_, reinterpret_cast<std::uint8_t*>(&rx_byte_), 1U);
+    (void)HAL_UART_Receive_IT(&mHuart, reinterpret_cast<std::uint8_t*>(&mRxByte), 1U);
 
-    portYIELD_FROM_ISR(higher_priority_task_woken);
+    portYIELD_FROM_ISR(higherPriorityTaskWoken);
 }
 
-void UartLink::on_error_isr(UART_HandleTypeDef* huart) noexcept {
-    if ((huart == nullptr) || (huart->Instance != huart_.Instance)) {
+void UartLink::onErrorIsr(UART_HandleTypeDef* huart) noexcept {
+    if ((huart == nullptr) || (huart->Instance != mHuart.Instance)) {
         return;
     }
 
-    rx_error_count_.fetch_add(1U, std::memory_order_relaxed);
+    mRxErrorCount.fetch_add(1U, std::memory_order_relaxed);
 
     // Reading SR then DR clears ORE/FE/NE/PE on STM32F4 before re-arming RX.
-    __HAL_UART_CLEAR_OREFLAG(&huart_);
+    __HAL_UART_CLEAR_OREFLAG(&mHuart);
 
-    if (huart_.RxState == HAL_UART_STATE_READY) {
-        (void)HAL_UART_Receive_IT(&huart_, reinterpret_cast<std::uint8_t*>(&rx_byte_), 1U);
+    if (mHuart.RxState == HAL_UART_STATE_READY) {
+        (void)HAL_UART_Receive_IT(&mHuart, reinterpret_cast<std::uint8_t*>(&mRxByte), 1U);
     }
 }
 
-bool UartLink::lock_tx(TickType_t timeout_ticks) noexcept {
-    if (!use_tx_mutex_ || (tx_mutex_ == nullptr)) {
+bool UartLink::lockTx(TickType_t timeoutTicks) noexcept {
+    if (!mUseTxMutex || (mTxMutex == nullptr)) {
         return true;
     }
-    return xSemaphoreTake(tx_mutex_, timeout_ticks) == pdTRUE;
+    return xSemaphoreTake(mTxMutex, timeoutTicks) == pdTRUE;
 }
 
-void UartLink::unlock_tx() noexcept {
-    if (use_tx_mutex_ && (tx_mutex_ != nullptr)) {
-        (void)xSemaphoreGive(tx_mutex_);
+void UartLink::unlockTx() noexcept {
+    if (mUseTxMutex && (mTxMutex != nullptr)) {
+        (void)xSemaphoreGive(mTxMutex);
     }
 }
 
-bool UartLink::send_packet(
+bool UartLink::sendPacket(
     MsgType type,
     std::span<const std::byte> payload,
-    TickType_t timeout_ticks
+    TickType_t timeoutTicks
 ) noexcept {
-    std::array<std::byte, maxFrameLen> frame_buf{};
-    const std::size_t frame_len = encode_packet(type, payload, frame_buf);
-    if (frame_len == 0U) {
+    std::array<std::byte, maxFrameLen> frameBuf{};
+    const std::size_t frameLen = encodePacket(type, payload, frameBuf);
+    if (frameLen == 0U) {
         return false;
     }
 
-    if (!lock_tx(timeout_ticks)) {
+    if (!lockTx(timeoutTicks)) {
         return false;
     }
 
     // Convert TickType_t to millisecond timeout for HAL_UART_Transmit.
-    const std::uint32_t hal_timeout_ms =
-        (timeout_ticks == portMAX_DELAY)
+    const std::uint32_t halTimeoutMs =
+        (timeoutTicks == portMAX_DELAY)
             ? HAL_MAX_DELAY
             : static_cast<std::uint32_t>(
-                  (static_cast<std::uint64_t>(timeout_ticks) * 1000ULL) /
+                  (static_cast<std::uint64_t>(timeoutTicks) * 1000ULL) /
                   static_cast<std::uint64_t>(configTICK_RATE_HZ)
               );
 
     const HAL_StatusTypeDef status = HAL_UART_Transmit(
-        &huart_,
-        reinterpret_cast<std::uint8_t*>(frame_buf.data()),
-        static_cast<std::uint16_t>(frame_len),
-        hal_timeout_ms
+        &mHuart,
+        reinterpret_cast<std::uint8_t*>(frameBuf.data()),
+        static_cast<std::uint16_t>(frameLen),
+        halTimeoutMs
     );
 
-    unlock_tx();
+    unlockTx();
     return status == HAL_OK;
 }
 
-std::optional<DecodedPacket> UartLink::poll_rx(
-    std::uint32_t now_ticks,
-    std::uint32_t timeout_ticks
+std::optional<DecodedPacket> UartLink::pollRx(
+    std::uint32_t nowTicks,
+    std::uint32_t timeoutTicks
 ) noexcept {
-    if (rx_stream_ == nullptr) {
+    if (mRxStream == nullptr) {
         return std::nullopt;
     }
 
     std::byte byte{};
-    while (xStreamBufferReceive(rx_stream_, &byte, sizeof(byte), 0U) == sizeof(byte)) {
-        if (auto pkt = parser_.feed(byte, now_ticks, timeout_ticks); pkt.has_value()) {
+    while (xStreamBufferReceive(mRxStream, &byte, sizeof(byte), 0U) == sizeof(byte)) {
+        if (auto pkt = mParser.feed(byte, nowTicks, timeoutTicks); pkt.has_value()) {
             return pkt;
         }
     }
@@ -139,28 +139,28 @@ std::optional<DecodedPacket> UartLink::poll_rx(
     return std::nullopt;
 }
 
-std::optional<DecodedPacket> UartLink::wait_rx(
-    TickType_t wait_ticks,
-    std::uint32_t frame_timeout_ticks
+std::optional<DecodedPacket> UartLink::waitRx(
+    TickType_t waitTicks,
+    std::uint32_t frameTimeoutTicks
 ) noexcept {
-    if (rx_stream_ == nullptr) {
+    if (mRxStream == nullptr) {
         return std::nullopt;
     }
 
     std::byte byte{};
-    if (xStreamBufferReceive(rx_stream_, &byte, sizeof(byte), wait_ticks) != sizeof(byte)) {
+    if (xStreamBufferReceive(mRxStream, &byte, sizeof(byte), waitTicks) != sizeof(byte)) {
         return std::nullopt;
     }
 
-    // Read tick count after waking so inter-byte timeout isn't skewed by wait_ticks.
-    auto now_ticks = static_cast<std::uint32_t>(xTaskGetTickCount());
-    if (auto pkt = parser_.feed(byte, now_ticks, frame_timeout_ticks); pkt.has_value()) {
+    // Read tick count after waking so inter-byte timeout isn't skewed by waitTicks.
+    auto nowTicks = static_cast<std::uint32_t>(xTaskGetTickCount());
+    if (auto pkt = mParser.feed(byte, nowTicks, frameTimeoutTicks); pkt.has_value()) {
         return pkt;
     }
 
-    while (xStreamBufferReceive(rx_stream_, &byte, sizeof(byte), 0U) == sizeof(byte)) {
-        now_ticks = static_cast<std::uint32_t>(xTaskGetTickCount());
-        if (auto pkt = parser_.feed(byte, now_ticks, frame_timeout_ticks); pkt.has_value()) {
+    while (xStreamBufferReceive(mRxStream, &byte, sizeof(byte), 0U) == sizeof(byte)) {
+        nowTicks = static_cast<std::uint32_t>(xTaskGetTickCount());
+        if (auto pkt = mParser.feed(byte, nowTicks, frameTimeoutTicks); pkt.has_value()) {
             return pkt;
         }
     }
@@ -168,8 +168,8 @@ std::optional<DecodedPacket> UartLink::wait_rx(
     return std::nullopt;
 }
 
-std::uint32_t UartLink::rx_error_count() const noexcept {
-    return rx_error_count_.load(std::memory_order_relaxed);
+std::uint32_t UartLink::rxErrorCount() const noexcept {
+    return mRxErrorCount.load(std::memory_order_relaxed);
 }
 
-} // namespace CubeSatLink
+} // namespace cubeSatLink

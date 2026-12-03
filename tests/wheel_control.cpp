@@ -5,85 +5,85 @@
 using namespace wheel;
 namespace {
 // Synthetic test settings, not verified hardware limits.
-Config Fixture() { return {{true, 400, 60}, 100, 500}; }
-Request Command(std::int16_t duty, std::uint32_t issued, std::uint32_t generation = 1) {
+Config fixture() { return {{true, 400, 60}, 100, 500}; }
+Request command(std::int16_t duty, std::uint32_t issued, std::uint32_t generation = 1) {
     return {duty, issued, 500, generation};
 }
-void Apply(WheelControl& control, std::uint32_t now, int expected) {
-    const auto duty = control.Advance(now);
+void apply(WheelControl& control, std::uint32_t now, int expected) {
+    const auto duty = control.advance(now);
     assert(duty == expected);
-    control.Applied(duty, now);
+    control.applied(duty, now);
 }
-void Validation() {
+void validation() {
     WheelControl disabled({}, false);
-    (void)disabled.SetPermission(true, 1);
-    assert(!disabled.Submit(Command(100, 0), 0));
-    WheelControl control(Fixture(), true);
-    assert(!control.Submit(Command(100, 0), 0));
-    assert(control.SetPermission(true, 1));
-    assert(!control.SetPermission(true, 1));
-    assert(!control.Submit(Command(401, 0), 0));
-    assert(!control.Submit(Command(-401, 0), 0));
-    assert(!control.Submit(Command(std::numeric_limits<std::int16_t>::min(), 0), 0));
-    assert(!control.Submit(Command(100, 0, 2), 0));
-    assert(!control.Submit(Command(100, 1), 0)); // future time
-    assert(!control.Submit({100, 0, 0, 1}, 0));
-    assert(!control.Submit({100, 0, 501, 1}, 0));
-    assert(!control.Submit(Command(100, 0), 500));
-    assert(control.Submit(Command(400, 10), 10));
-    Apply(control, 10, 100); Apply(control, 30, 200);
-    assert(!control.Submit(Command(-400, 10), 31)); // duplicate timestamp
-    assert(!control.Submit(Command(-400, 9), 31)); // older frame
-    Apply(control, 50, 300); Apply(control, 70, 400); Apply(control, 90, 400);
-    Apply(control, 510, 0);
-    assert(control.GetStatus().command_expired);
-    assert(control.GetStatus().state == State::Ready);
-    assert(control.Submit(Command(100, 511), 511));
-    assert(!control.GetStatus().command_expired);
+    (void)disabled.setPermission(true, 1);
+    assert(!disabled.submit(command(100, 0), 0));
+    WheelControl control(fixture(), true);
+    assert(!control.submit(command(100, 0), 0));
+    assert(control.setPermission(true, 1));
+    assert(!control.setPermission(true, 1));
+    assert(!control.submit(command(401, 0), 0));
+    assert(!control.submit(command(-401, 0), 0));
+    assert(!control.submit(command(std::numeric_limits<std::int16_t>::min(), 0), 0));
+    assert(!control.submit(command(100, 0, 2), 0));
+    assert(!control.submit(command(100, 1), 0)); // future time
+    assert(!control.submit({100, 0, 0, 1}, 0));
+    assert(!control.submit({100, 0, 501, 1}, 0));
+    assert(!control.submit(command(100, 0), 500));
+    assert(control.submit(command(400, 10), 10));
+    apply(control, 10, 100); apply(control, 30, 200);
+    assert(!control.submit(command(-400, 10), 31)); // duplicate timestamp
+    assert(!control.submit(command(-400, 9), 31)); // older frame
+    apply(control, 50, 300); apply(control, 70, 400); apply(control, 90, 400);
+    apply(control, 510, 0);
+    assert(control.getStatus().commandExpired);
+    assert(control.getStatus().state == State::Ready);
+    assert(control.submit(command(100, 511), 511));
+    assert(!control.getStatus().commandExpired);
 }
-void ReversalAndStop() {
-    WheelControl control(Fixture(), true); (void)control.SetPermission(true, 1);
-    assert(control.Submit(Command(400, 0), 0));
-    Apply(control, 0, 100); Apply(control, 20, 200); Apply(control, 40, 300);
-    assert(control.Submit(Command(-400, 41), 41));
-    Apply(control, 60, 200); Apply(control, 80, 100); Apply(control, 100, 0);
-    Apply(control, 120, 0); Apply(control, 159, 0); Apply(control, 160, -100);
-    Apply(control, 180, -200);
-    assert(control.Submit(Command(0, 181), 181));
-    Apply(control, 200, 0); // explicit stop bypasses ramp
-    assert(control.Submit(Command(400, 201), 201));
-    Apply(control, 220, 0); Apply(control, 260, 100);
+void reversalAndStop() {
+    WheelControl control(fixture(), true); (void)control.setPermission(true, 1);
+    assert(control.submit(command(400, 0), 0));
+    apply(control, 0, 100); apply(control, 20, 200); apply(control, 40, 300);
+    assert(control.submit(command(-400, 41), 41));
+    apply(control, 60, 200); apply(control, 80, 100); apply(control, 100, 0);
+    apply(control, 120, 0); apply(control, 159, 0); apply(control, 160, -100);
+    apply(control, 180, -200);
+    assert(control.submit(command(0, 181), 181));
+    apply(control, 200, 0); // explicit stop bypasses ramp
+    assert(control.submit(command(400, 201), 201));
+    apply(control, 220, 0); apply(control, 260, 100);
 }
-void TransitionsAndFaults() {
-    WheelControl control(Fixture(), true); (void)control.SetPermission(true, 1);
-    assert(control.Submit(Command(400, 0), 0)); Apply(control, 0, 100);
-    assert(control.SetPermission(false, 2)); Apply(control, 1, 0);
-    assert(control.SetPermission(true, 3)); Apply(control, 2, 0);
-    assert(!control.Submit(Command(400, 3, 1), 3));
-    assert(control.Submit(Command(400, 3, 3), 3)); Apply(control, 3, 100);
-    assert(control.SetPermission(true, 4)); Apply(control, 4, 0); // Auto -> Manual
-    control.LatchFault(Fault::Emergency); Apply(control, 5, 0);
-    assert(control.GetStatus().state == State::Fault);
-    assert(!control.Submit(Command(100, 6, 4), 6));
-    assert(!control.ClearFault());
-    (void)control.SetPermission(false, 5); Apply(control, 6, 0);
-    assert(control.ClearFault());
-    (void)control.SetPermission(true, 6); Apply(control, 7, 0); // no replay
-    assert(control.GetStatus().fault == Fault::None);
-    control.SetPowerDenied(true); control.Discard(); Apply(control, 8, 0);
-    assert(control.GetStatus().power_denied);
+void transitionsAndFaults() {
+    WheelControl control(fixture(), true); (void)control.setPermission(true, 1);
+    assert(control.submit(command(400, 0), 0)); apply(control, 0, 100);
+    assert(control.setPermission(false, 2)); apply(control, 1, 0);
+    assert(control.setPermission(true, 3)); apply(control, 2, 0);
+    assert(!control.submit(command(400, 3, 1), 3));
+    assert(control.submit(command(400, 3, 3), 3)); apply(control, 3, 100);
+    assert(control.setPermission(true, 4)); apply(control, 4, 0); // Auto -> Manual
+    control.latchFault(Fault::Emergency); apply(control, 5, 0);
+    assert(control.getStatus().state == State::Fault);
+    assert(!control.submit(command(100, 6, 4), 6));
+    assert(!control.clearFault());
+    (void)control.setPermission(false, 5); apply(control, 6, 0);
+    assert(control.clearFault());
+    (void)control.setPermission(true, 6); apply(control, 7, 0); // no replay
+    assert(control.getStatus().fault == Fault::None);
+    control.setPowerDenied(true); control.discard(); apply(control, 8, 0);
+    assert(control.getStatus().powerDenied);
 }
-void ClockWrap() {
-    WheelControl control(Fixture(), true); (void)control.SetPermission(true, 1);
+void clockWrap() {
+    WheelControl control(fixture(), true); (void)control.setPermission(true, 1);
     constexpr auto max = std::numeric_limits<std::uint32_t>::max();
-    assert(control.Submit({200, max - 10, 30, 1}, max - 10));
-    Apply(control, max - 10, 100); Apply(control, 18, 200); Apply(control, 19, 0);
-    assert(control.GetStatus().command_expired);
-    WheelControl reverse(Fixture(), true); (void)reverse.SetPermission(true, 1);
-    assert(reverse.Submit(Command(100, max - 40), max - 40));
-    Apply(reverse, max - 40, 100);
-    assert(reverse.Submit(Command(-100, max - 30), max - 30));
-    Apply(reverse, max - 20, 0); Apply(reverse, 38, 0); Apply(reverse, 39, -100);
+    assert(control.submit({200, max - 10, 30, 1}, max - 10));
+    apply(control, max - 10, 100); apply(control, 18, 200); apply(control, 19, 0);
+    assert(control.getStatus().commandExpired);
+    WheelControl reverse(fixture(), true); (void)reverse.setPermission(true, 1);
+    assert(reverse.submit(command(100, max - 40), max - 40));
+    apply(reverse, max - 40, 100);
+    assert(reverse.submit(command(-100, max - 30), max - 30));
+    apply(reverse, max - 20, 0); apply(reverse, 38, 0); apply(reverse, 39, -100);
 }
 }
-int main() { Validation(); ReversalAndStop(); TransitionsAndFaults(); ClockWrap(); }
+int main() { validation(); reversalAndStop(); transitionsAndFaults(); clockWrap(); }

@@ -1,6 +1,6 @@
 /**
  * @file gs_comms_task.cpp
- * @brief FreeRTOS task managing Ground Station CubeSatLink USART1 command TX and telemetry/ack RX.
+ * @brief FreeRTOS task managing Ground Station cubeSatLink USART1 command TX and telemetry/ack RX.
  */
 #include "gs_comms_task.h"
 
@@ -19,243 +19,243 @@
 namespace {
 
 static_assert(
-    std::is_trivially_copyable_v<CubeSatLink::CommandPayload>,
+    std::is_trivially_copyable_v<cubeSatLink::CommandPayload>,
     "CommandPayload must be trivially copyable for wire serialization"
 );
 static_assert(
-    std::is_trivially_copyable_v<CubeSatLink::TelemetryPayload>,
+    std::is_trivially_copyable_v<cubeSatLink::TelemetryPayload>,
     "TelemetryPayload must be trivially copyable for wire deserialization"
 );
 
-constexpr std::size_t kCommsStackWords     = 512U;
-constexpr UBaseType_t kCommsPriority       = static_cast<UBaseType_t>(osPriorityNormal);
-constexpr UBaseType_t kTxCmdQueueLength    = 16U;
-constexpr UBaseType_t kRxTelemQueueLength  = 8U;
-constexpr UBaseType_t kRxAckQueueLength    = 8U;
-constexpr std::size_t kMaxPacketsPerCycle  = 8U;
-constexpr std::size_t kMaxTxPerCycle       = 4U;
-constexpr TickType_t kRxWaitTicks          = pdMS_TO_TICKS(10U);
-constexpr TickType_t kTxTimeoutTicks       = pdMS_TO_TICKS(50U);
-constexpr std::uint32_t kFrameTimeoutTicks = pdMS_TO_TICKS(25U);
+constexpr std::size_t commsStackWords     = 512U;
+constexpr UBaseType_t commsPriority       = static_cast<UBaseType_t>(osPriorityNormal);
+constexpr UBaseType_t txCmdQueueLength    = 16U;
+constexpr UBaseType_t rxTelemQueueLength  = 8U;
+constexpr UBaseType_t rxAckQueueLength    = 8U;
+constexpr std::size_t maxPacketsPerCycle  = 8U;
+constexpr std::size_t maxTxPerCycle       = 4U;
+constexpr TickType_t rxWaitTicks          = pdMS_TO_TICKS(10U);
+constexpr TickType_t txTimeoutTicks       = pdMS_TO_TICKS(50U);
+constexpr std::uint32_t frameTimeoutTicks = pdMS_TO_TICKS(25U);
 
-// GsCommsTask is the sole transmitter on g_link, so no internal TX mutex is needed.
-CubeSatLink::UartLink g_link{huart1, /*use_tx_mutex=*/false};
+// gsCommsTask is the sole transmitter on gLink, so no internal TX mutex is needed.
+cubeSatLink::UartLink gLink{huart1, /*useTxMutex=*/false};
 
-bool g_initialized = false;
-TaskHandle_t g_comms_task_handle = nullptr;
-QueueHandle_t g_tx_cmd_queue = nullptr;
-QueueHandle_t g_rx_telem_queue = nullptr;
-QueueHandle_t g_rx_ack_queue = nullptr;
+bool gInitialized = false;
+TaskHandle_t gCommsTaskHandle = nullptr;
+QueueHandle_t gTxCmdQueue = nullptr;
+QueueHandle_t gRxTelemQueue = nullptr;
+QueueHandle_t gRxAckQueue = nullptr;
 
-StaticTask_t g_comms_task_cb{};
-StackType_t g_comms_task_stack[kCommsStackWords]{};
+StaticTask_t gCommsTaskCb{};
+StackType_t gCommsTaskStack[commsStackWords]{};
 
-StaticQueue_t g_tx_cmd_queue_cb{};
-alignas(CubeSatLink::CommandPayload)
-    std::uint8_t g_tx_cmd_queue_storage[kTxCmdQueueLength * sizeof(CubeSatLink::CommandPayload)]{};
+StaticQueue_t gTxCmdQueueCb{};
+alignas(cubeSatLink::CommandPayload)
+    std::uint8_t gTxCmdQueueStorage[txCmdQueueLength * sizeof(cubeSatLink::CommandPayload)]{};
 
-StaticQueue_t g_rx_telem_queue_cb{};
-alignas(CubeSatLink::TelemetryPayload)
-    std::uint8_t g_rx_telem_queue_storage[kRxTelemQueueLength * sizeof(CubeSatLink::TelemetryPayload)]{};
+StaticQueue_t gRxTelemQueueCb{};
+alignas(cubeSatLink::TelemetryPayload)
+    std::uint8_t gRxTelemQueueStorage[rxTelemQueueLength * sizeof(cubeSatLink::TelemetryPayload)]{};
 
-StaticQueue_t g_rx_ack_queue_cb{};
-alignas(CubeSatLink::CommandPayload)
-    std::uint8_t g_rx_ack_queue_storage[kRxAckQueueLength * sizeof(CubeSatLink::CommandPayload)]{};
+StaticQueue_t gRxAckQueueCb{};
+alignas(cubeSatLink::CommandPayload)
+    std::uint8_t gRxAckQueueStorage[rxAckQueueLength * sizeof(cubeSatLink::CommandPayload)]{};
 
 struct AtomicStats {
-    std::atomic<std::uint32_t> rx_telem{0U};
-    std::atomic<std::uint32_t> rx_acks{0U};
-    std::atomic<std::uint32_t> rx_dropped{0U};
-    std::atomic<std::uint32_t> rx_ignored_pkts{0U};
-    std::atomic<std::uint32_t> tx_cmds{0U};
-    std::atomic<std::uint32_t> tx_failed{0U};
+    std::atomic<std::uint32_t> rxTelem{0U};
+    std::atomic<std::uint32_t> rxAcks{0U};
+    std::atomic<std::uint32_t> rxDropped{0U};
+    std::atomic<std::uint32_t> rxIgnoredPkts{0U};
+    std::atomic<std::uint32_t> txCmds{0U};
+    std::atomic<std::uint32_t> txFailed{0U};
 };
 
-AtomicStats g_stats{};
+AtomicStats gStats{};
 
-void HandleDecodedPacket(const CubeSatLink::DecodedPacket& pkt) {
-    if (pkt.type == CubeSatLink::MsgType::Telemetry &&
-        pkt.len == sizeof(CubeSatLink::TelemetryPayload)) {
-        CubeSatLink::TelemetryPayload telem{};
+void handleDecodedPacket(const cubeSatLink::DecodedPacket& pkt) {
+    if (pkt.type == cubeSatLink::MsgType::Telemetry &&
+        pkt.len == sizeof(cubeSatLink::TelemetryPayload)) {
+        cubeSatLink::TelemetryPayload telem{};
         std::memcpy(&telem, pkt.payload.data(), sizeof(telem));
-        if (xQueueSend(g_rx_telem_queue, &telem, 0U) == pdTRUE) {
-            g_stats.rx_telem.fetch_add(1U, std::memory_order_relaxed);
+        if (xQueueSend(gRxTelemQueue, &telem, 0U) == pdTRUE) {
+            gStats.rxTelem.fetch_add(1U, std::memory_order_relaxed);
         } else {
-            g_stats.rx_dropped.fetch_add(1U, std::memory_order_relaxed);
+            gStats.rxDropped.fetch_add(1U, std::memory_order_relaxed);
         }
         return;
     }
 
-    if (pkt.type == CubeSatLink::MsgType::Ack &&
-        pkt.len == sizeof(CubeSatLink::CommandPayload)) {
-        CubeSatLink::CommandPayload ack{};
+    if (pkt.type == cubeSatLink::MsgType::Ack &&
+        pkt.len == sizeof(cubeSatLink::CommandPayload)) {
+        cubeSatLink::CommandPayload ack{};
         std::memcpy(&ack, pkt.payload.data(), sizeof(ack));
-        if (xQueueSend(g_rx_ack_queue, &ack, 0U) == pdTRUE) {
-            g_stats.rx_acks.fetch_add(1U, std::memory_order_relaxed);
+        if (xQueueSend(gRxAckQueue, &ack, 0U) == pdTRUE) {
+            gStats.rxAcks.fetch_add(1U, std::memory_order_relaxed);
         } else {
-            g_stats.rx_dropped.fetch_add(1U, std::memory_order_relaxed);
+            gStats.rxDropped.fetch_add(1U, std::memory_order_relaxed);
         }
         return;
     }
 
-    g_stats.rx_ignored_pkts.fetch_add(1U, std::memory_order_relaxed);
+    gStats.rxIgnoredPkts.fetch_add(1U, std::memory_order_relaxed);
 }
 
-void WaitAndDrainIncoming(TickType_t wait_ticks) {
-    auto pkt = g_link.wait_rx(wait_ticks, kFrameTimeoutTicks);
+void waitAndDrainIncoming(TickType_t waitTicks) {
+    auto pkt = gLink.waitRx(waitTicks, frameTimeoutTicks);
     if (!pkt.has_value()) {
         return;
     }
 
-    HandleDecodedPacket(*pkt);
+    handleDecodedPacket(*pkt);
 
-    for (std::size_t i = 1U; i < kMaxPacketsPerCycle; ++i) {
-        const auto now_ticks = static_cast<std::uint32_t>(xTaskGetTickCount());
-        pkt = g_link.poll_rx(now_ticks, kFrameTimeoutTicks);
+    for (std::size_t i = 1U; i < maxPacketsPerCycle; ++i) {
+        const auto nowTicks = static_cast<std::uint32_t>(xTaskGetTickCount());
+        pkt = gLink.pollRx(nowTicks, frameTimeoutTicks);
         if (!pkt.has_value()) {
             break;
         }
-        HandleDecodedPacket(*pkt);
+        handleDecodedPacket(*pkt);
     }
 }
 
-void DrainOutgoingCommands() {
-    CubeSatLink::CommandPayload cmd{};
-    for (std::size_t i = 0U; i < kMaxTxPerCycle; ++i) {
-        if (xQueueReceive(g_tx_cmd_queue, &cmd, 0U) != pdTRUE) {
+void drainOutgoingCommands() {
+    cubeSatLink::CommandPayload cmd{};
+    for (std::size_t i = 0U; i < maxTxPerCycle; ++i) {
+        if (xQueueReceive(gTxCmdQueue, &cmd, 0U) != pdTRUE) {
             break;
         }
 
-        if (g_link.send_struct(CubeSatLink::MsgType::Command, cmd, kTxTimeoutTicks)) {
-            g_stats.tx_cmds.fetch_add(1U, std::memory_order_relaxed);
+        if (gLink.sendStruct(cubeSatLink::MsgType::Command, cmd, txTimeoutTicks)) {
+            gStats.txCmds.fetch_add(1U, std::memory_order_relaxed);
         } else {
-            g_stats.tx_failed.fetch_add(1U, std::memory_order_relaxed);
+            gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
         }
     }
 }
 
-void RunGsCommsTask(void*) {
-    if (!g_link.start_rx()) {
+void runGsCommsTask(void*) {
+    if (!gLink.startRx()) {
         Error_Handler();
     }
 
     for (;;) {
-        const TickType_t wait_ticks =
-            (uxQueueMessagesWaiting(g_tx_cmd_queue) > 0U) ? 0U : kRxWaitTicks;
+        const TickType_t waitTicks =
+            (uxQueueMessagesWaiting(gTxCmdQueue) > 0U) ? 0U : rxWaitTicks;
 
-        WaitAndDrainIncoming(wait_ticks);
-        DrainOutgoingCommands();
+        waitAndDrainIncoming(waitTicks);
+        drainOutgoingCommands();
     }
 }
 
 } // namespace
 
-namespace GsCommsTask {
+namespace gsCommsTask {
 
-bool send_command(const CubeSatLink::CommandPayload& cmd) noexcept {
-    if (g_tx_cmd_queue == nullptr) {
+bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept {
+    if (gTxCmdQueue == nullptr) {
         return false;
     }
-    return xQueueSend(g_tx_cmd_queue, &cmd, 0U) == pdTRUE;
+    return xQueueSend(gTxCmdQueue, &cmd, 0U) == pdTRUE;
 }
 
-std::optional<CubeSatLink::TelemetryPayload> receive_telemetry(TickType_t timeout_ticks) noexcept {
-    if (g_rx_telem_queue == nullptr) {
+std::optional<cubeSatLink::TelemetryPayload> receiveTelemetry(TickType_t timeoutTicks) noexcept {
+    if (gRxTelemQueue == nullptr) {
         return std::nullopt;
     }
 
-    CubeSatLink::TelemetryPayload telem{};
-    if (xQueueReceive(g_rx_telem_queue, &telem, timeout_ticks) == pdTRUE) {
+    cubeSatLink::TelemetryPayload telem{};
+    if (xQueueReceive(gRxTelemQueue, &telem, timeoutTicks) == pdTRUE) {
         return telem;
     }
     return std::nullopt;
 }
 
-std::optional<CubeSatLink::CommandPayload> receive_ack(TickType_t timeout_ticks) noexcept {
-    if (g_rx_ack_queue == nullptr) {
+std::optional<cubeSatLink::CommandPayload> receiveAck(TickType_t timeoutTicks) noexcept {
+    if (gRxAckQueue == nullptr) {
         return std::nullopt;
     }
 
-    CubeSatLink::CommandPayload ack{};
-    if (xQueueReceive(g_rx_ack_queue, &ack, timeout_ticks) == pdTRUE) {
+    cubeSatLink::CommandPayload ack{};
+    if (xQueueReceive(gRxAckQueue, &ack, timeoutTicks) == pdTRUE) {
         return ack;
     }
     return std::nullopt;
 }
 
-Stats get_stats() noexcept {
+Stats getStats() noexcept {
     Stats out{};
-    out.rx_telem        = g_stats.rx_telem.load(std::memory_order_relaxed);
-    out.rx_acks         = g_stats.rx_acks.load(std::memory_order_relaxed);
-    out.rx_dropped      = g_stats.rx_dropped.load(std::memory_order_relaxed);
-    out.rx_ignored_pkts = g_stats.rx_ignored_pkts.load(std::memory_order_relaxed);
-    out.tx_cmds         = g_stats.tx_cmds.load(std::memory_order_relaxed);
-    out.tx_failed       = g_stats.tx_failed.load(std::memory_order_relaxed);
-    out.uart_errors     = g_link.rx_error_count();
-    if (g_comms_task_handle != nullptr) {
-        out.stack_high_water_words =
-            static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(g_comms_task_handle));
+    out.rxTelem        = gStats.rxTelem.load(std::memory_order_relaxed);
+    out.rxAcks         = gStats.rxAcks.load(std::memory_order_relaxed);
+    out.rxDropped      = gStats.rxDropped.load(std::memory_order_relaxed);
+    out.rxIgnoredPkts = gStats.rxIgnoredPkts.load(std::memory_order_relaxed);
+    out.txCmds         = gStats.txCmds.load(std::memory_order_relaxed);
+    out.txFailed       = gStats.txFailed.load(std::memory_order_relaxed);
+    out.uartErrors     = gLink.rxErrorCount();
+    if (gCommsTaskHandle != nullptr) {
+        out.stackHighWaterWords =
+            static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(gCommsTaskHandle));
     }
     return out;
 }
 
-} // namespace GsCommsTask
+} // namespace gsCommsTask
 
 extern "C" void GsCommsTask_Init(void) {
-    if (g_initialized) {
+    if (gInitialized) {
         return;
     }
 
-    g_tx_cmd_queue = xQueueCreateStatic(
-        kTxCmdQueueLength,
-        sizeof(CubeSatLink::CommandPayload),
-        g_tx_cmd_queue_storage,
-        &g_tx_cmd_queue_cb
+    gTxCmdQueue = xQueueCreateStatic(
+        txCmdQueueLength,
+        sizeof(cubeSatLink::CommandPayload),
+        gTxCmdQueueStorage,
+        &gTxCmdQueueCb
     );
 
-    g_rx_telem_queue = xQueueCreateStatic(
-        kRxTelemQueueLength,
-        sizeof(CubeSatLink::TelemetryPayload),
-        g_rx_telem_queue_storage,
-        &g_rx_telem_queue_cb
+    gRxTelemQueue = xQueueCreateStatic(
+        rxTelemQueueLength,
+        sizeof(cubeSatLink::TelemetryPayload),
+        gRxTelemQueueStorage,
+        &gRxTelemQueueCb
     );
 
-    g_rx_ack_queue = xQueueCreateStatic(
-        kRxAckQueueLength,
-        sizeof(CubeSatLink::CommandPayload),
-        g_rx_ack_queue_storage,
-        &g_rx_ack_queue_cb
+    gRxAckQueue = xQueueCreateStatic(
+        rxAckQueueLength,
+        sizeof(cubeSatLink::CommandPayload),
+        gRxAckQueueStorage,
+        &gRxAckQueueCb
     );
 
-    if (g_tx_cmd_queue == nullptr || g_rx_telem_queue == nullptr || g_rx_ack_queue == nullptr) {
+    if (gTxCmdQueue == nullptr || gRxTelemQueue == nullptr || gRxAckQueue == nullptr) {
         Error_Handler();
     }
 
-    if (!g_link.init()) {
+    if (!gLink.init()) {
         Error_Handler();
     }
 
-    g_comms_task_handle = xTaskCreateStatic(
-        RunGsCommsTask,
+    gCommsTaskHandle = xTaskCreateStatic(
+        runGsCommsTask,
         "gs_comms",
-        kCommsStackWords,
+        commsStackWords,
         nullptr,
-        kCommsPriority,
-        g_comms_task_stack,
-        &g_comms_task_cb
+        commsPriority,
+        gCommsTaskStack,
+        &gCommsTaskCb
     );
 
-    if (g_comms_task_handle == nullptr) {
+    if (gCommsTaskHandle == nullptr) {
         Error_Handler();
     }
 
-    g_initialized = true;
+    gInitialized = true;
 }
 
 extern "C" void GsCommsTask_OnUartRxCplt(UART_HandleTypeDef* huart) {
-    g_link.on_rx_isr(huart);
+    gLink.onRxIsr(huart);
 }
 
 extern "C" void GsCommsTask_OnUartError(UART_HandleTypeDef* huart) {
-    g_link.on_error_isr(huart);
+    gLink.onErrorIsr(huart);
 }

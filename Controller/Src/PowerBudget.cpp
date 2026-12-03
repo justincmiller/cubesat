@@ -1,79 +1,79 @@
 #include "PowerBudget.hpp"
 
 namespace power {
-PowerBudget::PowerBudget(const Config& config) noexcept : config_(config) {
-    status_.policy = config.policy;
-    status_.configured = config.policy == Policy::Staggered || config.policy == Policy::CurrentBudget;
-    for (unsigned i = 0; i < kLoadCount; ++i)
-        if (config.maximum_activity_ms[i] == 0 || config.maximum_activity_ms[i] > 0x7fffffffU)
-            status_.configured = false;
-    if (config.inter_activity_gap_ms > 0x7fffffffU) status_.configured = false;
+PowerBudget::PowerBudget(const Config& config) noexcept : mConfig(config) {
+    mStatus.policy = config.policy;
+    mStatus.configured = config.policy == Policy::Staggered || config.policy == Policy::CurrentBudget;
+    for (unsigned i = 0; i < loadCount; ++i)
+        if (config.maximumActivityMs[i] == 0 || config.maximumActivityMs[i] > 0x7fffffffU)
+            mStatus.configured = false;
+    if (config.interActivityGapMs > 0x7fffffffU) mStatus.configured = false;
     if (config.policy == Policy::CurrentBudget) {
-        const std::uint64_t standing = static_cast<std::uint64_t>(config.baseline_ma) + config.esp32_reserved_ma;
-        status_.configured = status_.configured && config.bounds_verified && config.ceiling_ma > 0 &&
-            config.ceiling_ma < Config::kSupplyRatingMa && config.baseline_ma > 0 &&
-            config.esp32_reserved_ma > 0 && standing < config.ceiling_ma;
-        for (auto current : config.additional_ma) if (current == 0) status_.configured = false;
-        status_.current_estimate_valid = status_.configured;
-        status_.reserved_ma = status_.configured ? static_cast<std::uint32_t>(standing) : 0;
+        const std::uint64_t standing = static_cast<std::uint64_t>(config.baselineMa) + config.esp32ReservedMa;
+        mStatus.configured = mStatus.configured && config.boundsVerified && config.ceilingMa > 0 &&
+            config.ceilingMa < Config::supplyRatingMa && config.baselineMa > 0 &&
+            config.esp32ReservedMa > 0 && standing < config.ceilingMa;
+        for (auto current : config.additionalMa) if (current == 0) mStatus.configured = false;
+        mStatus.currentEstimateValid = mStatus.configured;
+        mStatus.reservedMa = mStatus.configured ? static_cast<std::uint32_t>(standing) : 0;
     }
 }
-void PowerBudget::SetMotionAllowed(bool allowed) noexcept {
-    status_.motion_allowed = allowed;
-    if (!allowed) status_.revoked_mask |= status_.active_mask;
+void PowerBudget::setMotionAllowed(bool allowed) noexcept {
+    mStatus.motionAllowed = allowed;
+    if (!allowed) mStatus.revokedMask |= mStatus.activeMask;
 }
-bool PowerBudget::TryStart(Load load, std::uint32_t now_ms) noexcept {
-    return RequestStart(load, now_ms) == StartResult::Granted;
+bool PowerBudget::tryStart(Load load, std::uint32_t nowMs) noexcept {
+    return requestStart(load, nowMs) == StartResult::Granted;
 }
-StartResult PowerBudget::RequestStart(Load load, std::uint32_t now_ms) noexcept {
-    Poll(now_ms);
+StartResult PowerBudget::requestStart(Load load, std::uint32_t nowMs) noexcept {
+    poll(nowMs);
     const auto i = static_cast<unsigned>(load);
-    if (i >= kLoadCount || !status_.configured || !status_.motion_allowed || status_.fault != Fault::None ||
-        (status_.active_mask & (1U << i))) {
-        ++status_.denied_requests;
+    if (i >= loadCount || !mStatus.configured || !mStatus.motionAllowed || mStatus.fault != Fault::None ||
+        (mStatus.activeMask & (1U << i))) {
+        ++mStatus.deniedRequests;
         return StartResult::Denied;
     }
-    if (config_.policy == Policy::Staggered) {
-        if (status_.active_mask != 0 || settling_) return StartResult::Waiting;
-    } else if (static_cast<std::uint64_t>(status_.reserved_ma) + config_.additional_ma[i] > config_.ceiling_ma) {
+    if (mConfig.policy == Policy::Staggered) {
+        if (mStatus.activeMask != 0 || mSettling) return StartResult::Waiting;
+    } else if (static_cast<std::uint64_t>(mStatus.reservedMa) + mConfig.additionalMa[i] > mConfig.ceilingMa) {
         // A load that cannot fit by itself must not wait forever for other loads.
-        const std::uint64_t alone = static_cast<std::uint64_t>(config_.baseline_ma) +
-            config_.esp32_reserved_ma + config_.additional_ma[i];
-        if (alone > config_.ceiling_ma) { ++status_.denied_requests; return StartResult::Denied; }
+        const std::uint64_t alone = static_cast<std::uint64_t>(mConfig.baselineMa) +
+            mConfig.esp32ReservedMa + mConfig.additionalMa[i];
+        if (alone > mConfig.ceilingMa) { ++mStatus.deniedRequests; return StartResult::Denied; }
         return StartResult::Waiting;
     }
-    status_.active_mask |= 1U << i;
-    if (status_.current_estimate_valid) status_.reserved_ma += config_.additional_ma[i];
-    started_ms_[i] = now_ms;
+    mStatus.activeMask |= 1U << i;
+    if (mStatus.currentEstimateValid) mStatus.reservedMa += mConfig.additionalMa[i];
+    mStartedMs[i] = nowMs;
     return StartResult::Granted;
 }
-bool PowerBudget::CanContinue(Load load, std::uint32_t now_ms) noexcept {
-    Poll(now_ms);
+bool PowerBudget::canContinue(Load load, std::uint32_t nowMs) noexcept {
+    poll(nowMs);
     const auto i = static_cast<unsigned>(load);
-    return i < kLoadCount && status_.configured && status_.motion_allowed && status_.fault == Fault::None &&
-           (status_.active_mask & (1U << i)) && !(status_.revoked_mask & (1U << i));
+    return i < loadCount && mStatus.configured && mStatus.motionAllowed && mStatus.fault == Fault::None &&
+           (mStatus.activeMask & (1U << i)) && !(mStatus.revokedMask & (1U << i));
 }
-void PowerBudget::ConfirmStopped(Load load, std::uint32_t now_ms) noexcept {
+void PowerBudget::confirmStopped(Load load, std::uint32_t nowMs) noexcept {
     const auto i = static_cast<unsigned>(load);
-    if (i < kLoadCount && (status_.active_mask & (1U << i))) {
-        status_.active_mask &= ~(1U << i);
-        status_.revoked_mask &= ~(1U << i);
-        if (status_.current_estimate_valid) status_.reserved_ma -= config_.additional_ma[i];
-        if (config_.policy == Policy::Staggered) { settling_ = true; stopped_at_ms_ = now_ms; }
+    if (i < loadCount && (mStatus.activeMask & (1U << i))) {
+        mStatus.activeMask &= ~(1U << i);
+        mStatus.revokedMask &= ~(1U << i);
+        if (mStatus.currentEstimateValid) mStatus.reservedMa -= mConfig.additionalMa[i];
+        if (mConfig.policy == Policy::Staggered) { mSettling = true; mStoppedAtMs = nowMs; }
     }
 }
-void PowerBudget::Poll(std::uint32_t now_ms) noexcept {
-    if (settling_ && now_ms - stopped_at_ms_ >= config_.inter_activity_gap_ms) settling_ = false;
-    for (unsigned i = 0; i < kLoadCount; ++i) {
-        if ((status_.active_mask & (1U << i)) && now_ms - started_ms_[i] >= config_.maximum_activity_ms[i])
-            status_.fault = Fault::ActivityTimeout;
+void PowerBudget::poll(std::uint32_t nowMs) noexcept {
+    if (mSettling && nowMs - mStoppedAtMs >= mConfig.interActivityGapMs) mSettling = false;
+    for (unsigned i = 0; i < loadCount; ++i) {
+        if ((mStatus.activeMask & (1U << i)) && nowMs - mStartedMs[i] >= mConfig.maximumActivityMs[i])
+            mStatus.fault = Fault::ActivityTimeout;
     }
     // Keep reservations until the driver confirms stopping; timeout does not prove the load stopped.
 }
-bool PowerBudget::ClearFault() noexcept {
-    if (status_.motion_allowed || status_.active_mask != 0) return false;
-    status_.fault = Fault::None;
+bool PowerBudget::clearFault() noexcept {
+    if (mStatus.motionAllowed || mStatus.activeMask != 0) return false;
+    mStatus.fault = Fault::None;
     return true;
 }
-Status PowerBudget::GetStatus() const noexcept { return status_; }
+Status PowerBudget::getStatus() const noexcept { return mStatus; }
 } // namespace power

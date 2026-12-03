@@ -2,106 +2,132 @@
 // clock and output driver. No scheduler timing or electrical behavior is simulated.
 #include "../Controller/Src/wheel_task.cpp"
 #include <cassert>
+#include "Controller.hpp"
 
 namespace {
 int output;
-bool fail_driver;
+bool failDriver;
 }
-bool WheelDriver::Init(const Config& config) noexcept {
-    config_ = config; ready_ = config.enabled; output = 0; return ready_;
+bool WheelDriver::init(const Config& config) noexcept {
+    mConfig = config; mReady = config.enabled; output = 0; return mReady;
 }
-bool WheelDriver::SetDrive(std::int16_t duty) noexcept {
-    assert(critical_depth); // hardware writes must share revocation exclusion
-    if (!ready_ || fail_driver) { output = 0; return false; }
+bool WheelDriver::setDrive(std::int16_t duty) noexcept {
+    assert(criticalDepth); // hardware writes must share revocation exclusion
+    if (!mReady || failDriver) { output = 0; return false; }
     output = duty; return true;
 }
-void WheelDriver::Disable() noexcept { output = 0; }
+void WheelDriver::disable() noexcept { output = 0; }
 
 namespace {
 // Synthetic configuration only.
 const wheel::Config config{{true, 400, 60}, 100, 500};
-power::Config Budget() { return {2500, 400, 600, {1000, 700, 700}, {100, 200, 200}, true, power::Policy::CurrentBudget}; }
-void Reset() {
-    test_now_ms = 0; fail_driver = false; reservation = false;
-    power::Init(Budget()); wheel::Init(config);
-    power::SetMotionAllowed(true); wheel::SetPermission(true, 1);
+power::Config budget() { return {2500, 400, 600, {1000, 700, 700}, {100, 200, 200}, true, power::Policy::CurrentBudget}; }
+void reset() {
+    testNowMs = 0; failDriver = false; reservation = false;
+    power::init(budget()); wheel::init(config);
+    power::setMotionAllowed(true); wheel::setPermission(true, 1);
 }
-void Cycle(std::uint32_t now) {
-    test_now_ms = now; taskENTER_CRITICAL(); Step(); taskEXIT_CRITICAL();
-    assert(critical_depth == 0);
+void runCycle(std::uint32_t now) {
+    testNowMs = now; taskENTER_CRITICAL(); step(); taskEXIT_CRITICAL();
+    assert(criticalDepth == 0);
 }
-bool Send(int duty, std::uint32_t now, std::uint32_t generation = 1) {
-    test_now_ms = now;
-    return wheel::Submit({static_cast<std::int16_t>(duty), now, 500, generation});
+bool send(int duty, std::uint32_t now, std::uint32_t generation = 1) {
+    testNowMs = now;
+    return wheel::submit({static_cast<std::int16_t>(duty), now, 500, generation});
 }
 }
 int main() {
-    Reset(); assert(Send(400, 0)); Cycle(0); assert(output == 100);
-    assert(power::GetStatus().active_mask == 1);
-    assert(Send(400, 40)); Cycle(40); assert(output == 200);
-    Cycle(100); // replacing commands cannot renew the power activity deadline
-    assert(output == 0 && wheel::GetStatus().fault == wheel::Fault::Power);
-    assert(power::GetStatus().fault == power::Fault::ActivityTimeout);
-    assert(power::GetStatus().active_mask == 0);
-    assert(!wheel::ClearFault());
-    wheel::SetPermission(false, 2); power::SetMotionAllowed(false);
-    assert(power::ClearFault()); assert(wheel::ClearFault());
-    power::SetMotionAllowed(true); wheel::SetPermission(true, 3); Cycle(101);
+    reset(); assert(send(400, 0)); runCycle(0); assert(output == 100);
+    assert(power::getStatus().activeMask == 1);
+    assert(send(400, 40)); runCycle(40); assert(output == 200);
+    runCycle(100); // replacing commands cannot renew the power activity deadline
+    assert(output == 0 && wheel::getStatus().fault == wheel::Fault::Power);
+    assert(power::getStatus().fault == power::Fault::ActivityTimeout);
+    assert(power::getStatus().activeMask == 0);
+    assert(!wheel::clearFault());
+    wheel::setPermission(false, 2); power::setMotionAllowed(false);
+    assert(power::clearFault()); assert(wheel::clearFault());
+    power::setMotionAllowed(true); wheel::setPermission(true, 3); runCycle(101);
     assert(output == 0); // no automatic replay
 
-    Reset(); assert(Send(400, 0)); Cycle(0);
-    wheel::EmergencyDisable(); assert(output == 0); // no wait for next task cycle
-    assert(!Send(400, 1)); Cycle(1); assert(output == 0);
-    wheel::SetPermission(false, 2); assert(wheel::ClearFault());
+    reset(); assert(send(400, 0)); runCycle(0);
+    wheel::emergencyDisable(); assert(output == 0); // no wait for next task cycle
+    assert(!send(400, 1)); runCycle(1); assert(output == 0);
+    wheel::setPermission(false, 2); assert(wheel::clearFault());
 
-    Reset(); assert(Send(400, 0)); // still queued
-    wheel::SetPermission(true, 2); Cycle(0); assert(output == 0);
-    assert(!Send(400, 1, 1));
-    assert(Send(400, 1, 2)); Cycle(1); assert(output == 100);
-    wheel::SetPermission(false, 3); assert(output == 0);
-    wheel::SetPermission(true, 4); Cycle(2); assert(output == 0);
+    reset(); assert(send(400, 0)); // still queued
+    wheel::setPermission(true, 2); runCycle(0); assert(output == 0);
+    assert(!send(400, 1, 1));
+    assert(send(400, 1, 2)); runCycle(1); assert(output == 100);
+    wheel::setPermission(false, 3); assert(output == 0);
+    wheel::setPermission(true, 4); runCycle(2); assert(output == 0);
 
-    Reset(); power::SetMotionAllowed(false);
-    assert(Send(400, 0)); Cycle(0);
-    assert(output == 0 && wheel::GetStatus().power_denied);
-    power::SetMotionAllowed(true); Cycle(1); assert(output == 0); // denial does not retry
-    assert(Send(400, 2)); Cycle(2); assert(output == 100);
-    power::SetMotionAllowed(false); Cycle(3); assert(output == 0);
-    power::SetMotionAllowed(true); Cycle(4); assert(output == 0);
+    reset(); power::setMotionAllowed(false);
+    assert(send(400, 0)); runCycle(0);
+    assert(output == 0 && wheel::getStatus().powerDenied);
+    power::setMotionAllowed(true); runCycle(1); assert(output == 0); // denial does not retry
+    assert(send(400, 2)); runCycle(2); assert(output == 100);
+    power::setMotionAllowed(false); runCycle(3); assert(output == 0);
+    power::setMotionAllowed(true); runCycle(4); assert(output == 0);
 
-    Reset(); assert(wheel::Submit({400, 0, 20, 1})); Cycle(0); Cycle(20);
-    assert(output == 0 && wheel::GetStatus().command_expired);
-    assert(power::GetStatus().active_mask == 0);
+    reset(); assert(wheel::submit({400, 0, 20, 1})); runCycle(0); runCycle(20);
+    assert(output == 0 && wheel::getStatus().commandExpired);
+    assert(power::getStatus().activeMask == 0);
 
-    Reset(); fail_driver = true; assert(Send(400, 0)); Cycle(0);
-    assert(output == 0 && wheel::GetStatus().fault == wheel::Fault::Driver);
-    assert(power::GetStatus().active_mask == 0);
+    reset(); failDriver = true; assert(send(400, 0)); runCycle(0);
+    assert(output == 0 && wheel::getStatus().fault == wheel::Fault::Driver);
+    assert(power::getStatus().activeMask == 0);
 
-    fail_driver = false;
-    power::Init(); wheel::Init(); power::SetMotionAllowed(true); wheel::SetPermission(true, 1);
-    assert(Send(100, 0)); Cycle(0); assert(output == 50); // defaults permit commanded motion
+    failDriver = false;
+    power::init(); wheel::init(); power::setMotionAllowed(true); wheel::setPermission(true, 1);
+    assert(send(100, 0)); runCycle(0); assert(output == 50); // defaults permit commanded motion
 
     // A busy slot defers a fresh request, then starts it after release plus the gap.
-    reservation = false; power::Init(); wheel::Init(config);
-    power::SetMotionAllowed(true); wheel::SetPermission(true, 1);
-    assert(power::TryStart(power::Load::LeftServo));
-    assert(Send(400, 1)); Cycle(1);
-    assert(output == 0 && wheel::GetStatus().waiting_for_power);
-    assert(!wheel::GetStatus().power_denied);
-    test_now_ms = 20; power::ConfirmStopped(power::Load::LeftServo);
-    Cycle(119); assert(output == 0 && wheel::GetStatus().waiting_for_power);
-    Cycle(120); assert(output == 100 && !wheel::GetStatus().waiting_for_power);
+    reservation = false; power::init(); wheel::init(config);
+    power::setMotionAllowed(true); wheel::setPermission(true, 1);
+    assert(power::tryStart(power::Load::LeftServo));
+    assert(send(400, 1)); runCycle(1);
+    assert(output == 0 && wheel::getStatus().waitingForPower);
+    assert(!wheel::getStatus().powerDenied);
+    testNowMs = 20; power::confirmStopped(power::Load::LeftServo);
+    runCycle(119); assert(output == 0 && wheel::getStatus().waitingForPower);
+    runCycle(120); assert(output == 100 && !wheel::getStatus().waitingForPower);
 
     // Waiting never refreshes the command deadline or bypasses mode cancellation.
-    reservation = false; power::Init(); wheel::Init(config);
-    power::SetMotionAllowed(true); wheel::SetPermission(true, 1);
-    assert(power::TryStart(power::Load::RightServo));
-    assert(wheel::Submit({400, test_now_ms, 20, 1}));
-    Cycle(120); assert(wheel::GetStatus().waiting_for_power);
-    Cycle(140); assert(output == 0 && wheel::GetStatus().command_expired);
-    power::ConfirmStopped(power::Load::RightServo);
-    Cycle(240); assert(output == 0); // expired command never starts later
-    assert(Send(400, 241));
-    wheel::SetPermission(false, 2); wheel::SetPermission(true, 3);
-    Cycle(241); assert(output == 0);
+    reservation = false; power::init(); wheel::init(config);
+    power::setMotionAllowed(true); wheel::setPermission(true, 1);
+    assert(power::tryStart(power::Load::RightServo));
+    assert(wheel::submit({400, testNowMs, 20, 1}));
+    runCycle(120); assert(wheel::getStatus().waitingForPower);
+    runCycle(140); assert(output == 0 && wheel::getStatus().commandExpired);
+    power::confirmStopped(power::Load::RightServo);
+    runCycle(240); assert(output == 0); // expired command never starts later
+    assert(send(400, 241));
+    wheel::setPermission(false, 2); wheel::setPermission(true, 3);
+    runCycle(241); assert(output == 0);
+    // Feed a decoded manual command through Controller and the actual wheel mailbox.
+    reservation = false; testNowMs = 0; failDriver = false;
+    power::init(); wheel::init(); power::setMotionAllowed(true); wheel::setPermission(true, 1);
+    Controller controller;
+    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::SetMode), 2, 0}, 0, 0));
+    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 100}, 1, 100));
+    const auto yaw = controller.readManualYaw(100);
+    assert(yaw);
+    testNowMs = 100;
+    assert(wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, 1}));
+    runCycle(100); assert(output == 50);
+    runCycle(500); assert(output == 100);
+    runCycle(501); assert(output == 0); // expires from decode, not forwarding time
+
+    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 100}, 602, 602));
+    auto fresh = controller.readManualYaw(602);
+    testNowMs = 602;
+    assert(wheel::submit({fresh->dutyPermille, fresh->receivedAtMs, fresh->validForMs, 1}));
+    runCycle(602); assert(output == 50);
+    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 0}, 602, 603));
+    fresh = controller.readManualYaw(603);
+    testNowMs = 603;
+    assert(wheel::submit({fresh->dutyPermille, fresh->receivedAtMs, fresh->validForMs, 1}));
+    runCycle(603); assert(output == 0); // equal-timestamp explicit stop is honored
+
 }

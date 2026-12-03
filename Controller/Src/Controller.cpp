@@ -1,48 +1,61 @@
 #include "Controller.hpp"
 
-bool Controller::HandleCommand(const CubeSatLink::CommandPayload& command,
-                               std::uint32_t received_at_ms, std::uint32_t now_ms) noexcept {
-    ExpireCommands(now_ms);
-    const std::uint32_t age_ms = now_ms - received_at_ms;
-    if (age_ms >= kCommandTimeoutMs) {
+bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
+                               std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept {
+    expireCommands(nowMs);
+    const std::uint32_t ageMs = nowMs - receivedAtMs;
+    if (ageMs >= commandTimeoutMs) {
         return false;
     }
 
-    switch (static_cast<CubeSatLink::CmdId>(command.cmd_id)) {
-    case CubeSatLink::CmdId::SetMode:
-        return SetMode(static_cast<Mode>(command.arg0), now_ms);
-    case CubeSatLink::CmdId::ManualCtrl:
+    switch (static_cast<cubeSatLink::CmdId>(command.cmdId)) {
+    case cubeSatLink::CmdId::SetMode:
+        return setMode(static_cast<Mode>(command.arg0), nowMs);
+    case cubeSatLink::CmdId::ManualCtrl:
         // Compare elapsed times so a clock wrap does not make an older command look fresh.
-        if (mode_ != Mode::Manual || (manual_entry_ms_ && age_ms >= now_ms - *manual_entry_ms_)) {
+        if (mMode != Mode::Manual || (mManualEntryMs && ageMs >= nowMs - *mManualEntryMs)) {
             return false;
         }
-        manual_setpoints_ = ManualSetpoints{static_cast<std::int16_t>(command.arg0), command.arg1};
-        manual_received_at_ms_ = received_at_ms;
+        mManualSetpoints = ManualSetpoints{static_cast<std::int16_t>(command.arg0), command.arg1};
+        mManualReceivedAtMs = receivedAtMs;
         return true;
-    case CubeSatLink::CmdId::Ping:
+    case cubeSatLink::CmdId::Ping:
         // The communications task handles Ping in every mode.
         return false;
+    case cubeSatLink::CmdId::ManualYaw:
+        if (mMode != Mode::Manual || command.arg0 != 0 ||
+            command.arg1 < -cubeSatLink::manualYawLimitPermille ||
+            command.arg1 > cubeSatLink::manualYawLimitPermille ||
+            (mManualEntryMs && ageMs >= nowMs - *mManualEntryMs)) return false;
+        // Do not let delayed/repeated yaw commands replace a newer command.
+        if (mManualYaw) {
+            const auto previousAgeMs = nowMs - mManualYaw->receivedAtMs;
+            if (ageMs > previousAgeMs || (ageMs == previousAgeMs && command.arg1 != 0)) return false;
+        }
+        mManualYaw = ManualYawSetpoint{command.arg1, receivedAtMs, commandTimeoutMs};
+        return true;
     }
     return false;
 }
 
-std::optional<Controller::ManualSetpoints> Controller::ReadManualSetpoints(std::uint32_t now_ms) noexcept {
-    ExpireCommands(now_ms);
-    return manual_setpoints_;
+std::optional<Controller::ManualSetpoints> Controller::readManualSetpoints(std::uint32_t nowMs) noexcept {
+    expireCommands(nowMs);
+    return mManualSetpoints;
 }
 
-void Controller::ExpireCommands(std::uint32_t now_ms) noexcept {
-    if (manual_setpoints_ && now_ms - manual_received_at_ms_ >= kCommandTimeoutMs) {
-        manual_setpoints_.reset();
+void Controller::expireCommands(std::uint32_t nowMs) noexcept {
+    if (mManualYaw && nowMs - mManualYaw->receivedAtMs >= mManualYaw->validForMs) mManualYaw.reset();
+    if (mManualSetpoints && nowMs - mManualReceivedAtMs >= commandTimeoutMs) {
+        mManualSetpoints.reset();
     }
     // After one timeout window, every command from before Manual entry has expired.
-    if (manual_entry_ms_ && now_ms - *manual_entry_ms_ >= kCommandTimeoutMs) {
-        manual_entry_ms_.reset();
+    if (mManualEntryMs && nowMs - *mManualEntryMs >= commandTimeoutMs) {
+        mManualEntryMs.reset();
     }
 }
 
-bool Controller::SetMode(Mode requested_mode, std::uint32_t now_ms) noexcept {
-    switch (requested_mode) {
+bool Controller::setMode(Mode requestedMode, std::uint32_t nowMs) noexcept {
+    switch (requestedMode) {
     case Mode::Safe:
     case Mode::Auto:
     case Mode::Manual:
@@ -52,17 +65,23 @@ bool Controller::SetMode(Mode requested_mode, std::uint32_t now_ms) noexcept {
         return false;
     }
 
-    if (requested_mode != mode_) {
-        mode_ = requested_mode;
-        manual_setpoints_.reset();
-        manual_entry_ms_.reset();
-        if (mode_ == Mode::Manual) {
-            manual_entry_ms_ = now_ms;
+    if (requestedMode != mMode) {
+        mMode = requestedMode;
+        mManualSetpoints.reset();
+        mManualYaw.reset();
+        mManualEntryMs.reset();
+        if (mMode == Mode::Manual) {
+            mManualEntryMs = nowMs;
         }
     }
     return true;
 }
 
-void Controller::EnterSafe(std::uint32_t now_ms) noexcept {
-    (void)SetMode(Mode::Safe, now_ms);
+void Controller::enterSafe(std::uint32_t nowMs) noexcept {
+    (void)setMode(Mode::Safe, nowMs);
+}
+
+std::optional<Controller::ManualYawSetpoint> Controller::readManualYaw(std::uint32_t nowMs) noexcept {
+    expireCommands(nowMs);
+    return mMode == Mode::Manual ? mManualYaw : std::nullopt;
 }

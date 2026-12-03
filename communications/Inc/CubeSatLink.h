@@ -6,9 +6,9 @@
 #include <optional>
 #include <span>
 
-namespace CubeSatLink {
+namespace cubeSatLink {
 
-constexpr std::uint16_t crc16_ccitt(std::span<const std::byte> data) noexcept {
+constexpr std::uint16_t crc16Ccitt(std::span<const std::byte> data) noexcept {
     std::uint16_t crc = 0xFFFFU;
     for (std::byte b : data) {
         crc ^= static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(b)) << 8;
@@ -23,21 +23,21 @@ constexpr std::uint16_t crc16_ccitt(std::span<const std::byte> data) noexcept {
     return crc;
 }
 
-std::size_t encode_packet(
+std::size_t encodePacket(
     MsgType type,
     std::span<const std::byte> payload,
-    std::span<std::byte> out_buf
+    std::span<std::byte> outBuf
 ) noexcept;
 
 template <typename T>
-std::size_t encode_struct(
+std::size_t encodeStruct(
     MsgType type,
-    const T& payload_obj,
-    std::span<std::byte> out_buf
+    const T& payloadObj,
+    std::span<std::byte> outBuf
 ) noexcept {
     static_assert(sizeof(T) <= maxPayloadLen, "Payload exceeds maxPayloadLen");
-    const auto* bytes = reinterpret_cast<const std::byte*>(&payload_obj);
-    return encode_packet(type, std::span<const std::byte>{bytes, sizeof(T)}, out_buf);
+    const auto* bytes = reinterpret_cast<const std::byte*>(&payloadObj);
+    return encodePacket(type, std::span<const std::byte>{bytes, sizeof(T)}, outBuf);
 }
 
 class FrameParser {
@@ -55,18 +55,18 @@ public:
 
     std::optional<DecodedPacket> feed(
         std::byte byte,
-        std::uint32_t now_ticks,
-        std::uint32_t timeout_ticks
+        std::uint32_t nowTicks,
+        std::uint32_t timeoutTicks
     ) noexcept;
 
 private:
-    State state_{State::Idle};
-    MsgType type_{MsgType::Telemetry};
-    std::uint8_t len_{0U};
-    std::uint8_t idx_{0U};
-    std::uint16_t rx_crc_{0U};
-    std::uint32_t last_byte_tick_{0U};
-    std::array<std::byte, maxPayloadLen> payload_{};
+    State mState{State::Idle};
+    MsgType mType{MsgType::Telemetry};
+    std::uint8_t mLen{0U};
+    std::uint8_t mIdx{0U};
+    std::uint16_t mRxCrc{0U};
+    std::uint32_t mLastByteTick{0U};
+    std::array<std::byte, maxPayloadLen> mPayload{};
 };
 
-} // namespace CubeSatLink
+} // namespace cubeSatLink

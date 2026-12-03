@@ -2,12 +2,12 @@
 
 #include "imu.h"
 
-namespace imu::motion_driver {
+namespace imu::motionDriver {
 
 // Only the sensor task calls the driver and owns I2C1 during bring-up.
 enum class ReadResult { empty, ready, fault };
 
-[[nodiscard]] bool Start();
-[[nodiscard]] ReadResult ReadNewest(Sample &sample);
+[[nodiscard]] bool start();
+[[nodiscard]] ReadResult readNewest(Sample &sample);
 
-} // namespace imu::motion_driver
+} // namespace imu::motionDriver

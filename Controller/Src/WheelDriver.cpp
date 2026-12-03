@@ -6,7 +6,7 @@
 namespace {
 TIM_HandleTypeDef timer2{}, timer4{};
 constexpr std::uint32_t period = 4199; // 84 MHz timer clock / 4200 = 20 kHz (proposed)
-bool ConfigureTimer(TIM_HandleTypeDef& timer, TIM_TypeDef* instance, std::uint32_t channel) {
+bool configureTimer(TIM_HandleTypeDef& timer, TIM_TypeDef* instance, std::uint32_t channel) {
     timer.Instance = instance;
     timer.Init.Prescaler = 0;
     timer.Init.CounterMode = TIM_COUNTERMODE_UP;
@@ -33,8 +33,8 @@ extern "C" void Wheel_DisableOutputs(void) {
     if (RCC->APB1ENR & RCC_APB1ENR_TIM2EN) { TIM2->CCER &= ~TIM_CCER_CC3E; TIM2->CCR3 = 0; }
 }
 
-bool WheelDriver::Init(const Config& config) noexcept {
-    config_ = config; ready_ = false; driving_ = false; last_sign_ = 0;
+bool WheelDriver::init(const Config& config) noexcept {
+    mConfig = config; mReady = false; mDriving = false; mLastSign = 0;
     Wheel_DisableOutputs();
     __HAL_RCC_GPIOB_CLK_ENABLE();
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6 | GPIO_PIN_10, GPIO_PIN_RESET);
@@ -44,45 +44,45 @@ bool WheelDriver::Init(const Config& config) noexcept {
     gpio.Pull = GPIO_PULLDOWN;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOB, &gpio);
-    disabled_at_ms_ = HAL_GetTick();
-    if (!config.enabled || config.maximum_duty_permille == 0 ||
-        config.maximum_duty_permille > 1000 || config.reversal_delay_ms == 0 ||
-        config.reversal_delay_ms > 0x7fffffffU) return false;
+    mDisabledAtMs = HAL_GetTick();
+    if (!config.enabled || config.maximumDutyPermille == 0 ||
+        config.maximumDutyPermille > 1000 || config.reversalDelayMs == 0 ||
+        config.reversalDelayMs > 0x7fffffffU) return false;
     const auto multiplier = (RCC->CFGR & RCC_CFGR_PPRE1) == 0 ? 1U : 2U;
     if (HAL_RCC_GetPCLK1Freq() * multiplier != 84000000U) return false;
     __HAL_RCC_TIM2_CLK_ENABLE();
     __HAL_RCC_TIM4_CLK_ENABLE();
-    if (!ConfigureTimer(timer2, TIM2, TIM_CHANNEL_3) || !ConfigureTimer(timer4, TIM4, TIM_CHANNEL_1)) return false;
+    if (!configureTimer(timer2, TIM2, TIM_CHANNEL_3) || !configureTimer(timer4, TIM4, TIM_CHANNEL_1)) return false;
     gpio.Mode = GPIO_MODE_AF_PP;
     gpio.Pin = GPIO_PIN_6; gpio.Alternate = GPIO_AF2_TIM4; HAL_GPIO_Init(GPIOB, &gpio);
     gpio.Pin = GPIO_PIN_10; gpio.Alternate = GPIO_AF1_TIM2; HAL_GPIO_Init(GPIOB, &gpio);
-    // Start counters with output channels disabled. SetDrive enables only a zeroed opposite leg.
+    // start counters with output channels disabled. setDrive enables only a zeroed opposite leg.
     TIM2->CR1 |= TIM_CR1_CEN;
     TIM4->CR1 |= TIM_CR1_CEN;
-    ready_ = true;
-    Disable();
+    mReady = true;
+    disable();
     return true;
 }
-void WheelDriver::Disable() noexcept {
+void WheelDriver::disable() noexcept {
     Wheel_DisableOutputs();
-    if (driving_) disabled_at_ms_ = HAL_GetTick();
-    driving_ = false;
+    if (mDriving) mDisabledAtMs = HAL_GetTick();
+    mDriving = false;
 }
-bool WheelDriver::SetDrive(std::int16_t duty) noexcept {
-    if (!ready_ || std::abs(static_cast<int>(duty)) > config_.maximum_duty_permille) {
-        Disable(); return false;
+bool WheelDriver::setDrive(std::int16_t duty) noexcept {
+    if (!mReady || std::abs(static_cast<int>(duty)) > mConfig.maximumDutyPermille) {
+        disable(); return false;
     }
-    if (duty == 0) { Disable(); return true; }
+    if (duty == 0) { disable(); return true; }
     const int sign = duty > 0 ? 1 : -1;
-    if (last_sign_ != 0 && sign != last_sign_ &&
-        (driving_ || HAL_GetTick() - disabled_at_ms_ < config_.reversal_delay_ms)) {
-        Disable(); return false;
+    if (mLastSign != 0 && sign != mLastSign &&
+        (mDriving || HAL_GetTick() - mDisabledAtMs < mConfig.reversalDelayMs)) {
+        disable(); return false;
     }
     const auto compare = static_cast<std::uint32_t>(std::abs(static_cast<int>(duty))) * (period + 1U) / 1000U;
     // Only bounded register writes here: caller holds the permission critical section.
     TIM4->CCR1 = sign > 0 ? compare : 0;
     TIM2->CCR3 = sign < 0 ? compare : 0;
-    if (!driving_) {
+    if (!mDriving) {
         // Latch both legs before enabling; never expose a stale opposite-leg compare.
         TIM4->EGR = TIM_EGR_UG;
         TIM2->EGR = TIM_EGR_UG;
@@ -90,6 +90,6 @@ bool WheelDriver::SetDrive(std::int16_t duty) noexcept {
     TIM4->CCER |= TIM_CCER_CC1E;
     TIM2->CCER |= TIM_CCER_CC3E;
     GPIOC->BSRR = GPIO_PIN_7; // verified active-high nSLEEP; no busy-wait on wake
-    last_sign_ = sign; driving_ = true;
+    mLastSign = sign; mDriving = true;
     return true;
 }

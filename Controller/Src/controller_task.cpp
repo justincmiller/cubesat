@@ -25,23 +25,23 @@
 namespace {
 
 #ifdef CUBESAT_IMU_ENABLED
-constexpr auto kStackWords = 384U;
-constexpr std::uint32_t kImuReportDivisor = 5U; // Report every 500 ms.
-constexpr std::uint32_t uart_timeout_ms = 25;
+constexpr auto stackWords = 384U;
+constexpr std::uint32_t imuReportDivisor = 5U; // Report every 500 ms.
+constexpr std::uint32_t uartTimeoutMs = 25;
 
-void ReportImu() {
+void reportImu() {
     imu::Sample sample{};
     char line[160];
     int length;
-    if (imu::ReadLatest(sample)) {
-        const auto &a = sample.accel_counts;
-        const auto &g = sample.gyro_counts;
-        const auto &q = sample.quaternion_q30;
+    if (imu::readLatest(sample)) {
+        const auto &a = sample.accelCounts;
+        const auto &g = sample.gyroCounts;
+        const auto &q = sample.quaternionQ30;
         length = std::snprintf(line, sizeof(line),
                                "IMU %s n=%lu t_ms=%lu accel=%d,%d,%d gyro=%d,%d,%d q30=%ld,%ld,%ld,%ld\r\n",
-                               sample.has_quaternion ? "dmp" : "raw",
+                               sample.hasQuaternion ? "dmp" : "raw",
                                static_cast<unsigned long>(sample.sequence),
-                               static_cast<unsigned long>(sample.data_ready_ms),
+                               static_cast<unsigned long>(sample.dataReadyMs),
                                a[0], a[1], a[2], g[0], g[1], g[2],
                                static_cast<long>(q[0]), static_cast<long>(q[1]),
                                static_cast<long>(q[2]), static_cast<long>(q[3]));
@@ -50,97 +50,106 @@ void ReportImu() {
     }
     if (length > 0 && static_cast<unsigned>(length) < sizeof(line)) {
         HAL_UART_Transmit(&huart2, reinterpret_cast<const std::uint8_t *>(line),
-                          static_cast<std::uint16_t>(length), uart_timeout_ms);
+                          static_cast<std::uint16_t>(length), uartTimeoutMs);
     }
 }
 #else
-constexpr auto kStackWords = 256U;
+constexpr auto stackWords = 256U;
 #endif
 
-constexpr UBaseType_t kPriority = 24U;
-constexpr UBaseType_t kMaxCommandsPerCycle = 16U;
-constexpr TickType_t kLoopPeriod    = pdMS_TO_TICKS(100U);
-constexpr std::uint32_t kLedDivisor = 10U; // 10 * 100 ms = 1 s heartbeat blink
+constexpr UBaseType_t priority = 24U;
+constexpr UBaseType_t maxCommandsPerCycle = 16U;
+constexpr TickType_t loopPeriod    = pdMS_TO_TICKS(100U);
+constexpr std::uint32_t ledDivisor = 10U; // 10 * 100 ms = 1 s heartbeat blink
 
-void RunController(void*) {
+void runController(void*) {
     Controller controller;
-    CubeSatLink::TelemetryPayload telem{};
-    telem.bus_mv = 3300U;
+    cubeSatLink::TelemetryPayload telem{};
+    telem.busMv = 3300U;
 
-    std::uint32_t loop_count = 0U;
-    std::uint32_t mode_generation = 0U;
-    auto next_wake = xTaskGetTickCount();
+    std::uint32_t loopCount = 0U;
+    std::uint32_t modeGeneration = 0U;
+    std::optional<Controller::ManualYawSetpoint> forwardedYaw;
+    auto nextWake = xTaskGetTickCount();
 
     for (;;) {
         // Bound command processing so a sustained RX stream cannot starve the heartbeat.
-        for (UBaseType_t i = 0; i < kMaxCommandsPerCycle; ++i) {
-            const auto cmd = CommsTask::receive_command(0U);
+        for (UBaseType_t i = 0; i < maxCommandsPerCycle; ++i) {
+            const auto cmd = commsTask::receiveCommand(0U);
             if (!cmd) {
                 break;
             }
-            const auto old_mode = controller.GetMode();
-            if (controller.HandleCommand(cmd->payload, cmd->decoded_at_ms, HAL_GetTick())) {
-                if (controller.GetMode() != old_mode) {
-                    wheel::SetPermission(false, ++mode_generation);
-                    power::SetMotionAllowed(false);
+            const auto oldMode = controller.getMode();
+            if (controller.handleCommand(cmd->payload, cmd->decodedAtMs, HAL_GetTick())) {
+                if (controller.getMode() != oldMode) {
+                    wheel::setPermission(false, ++modeGeneration);
+                    power::setMotionAllowed(false);
                 }
                 HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
             }
         }
 
-        power::Poll();
-        if (power::GetStatus().fault != power::Fault::None || wheel::GetStatus().fault != wheel::Fault::None) {
-            if (controller.GetMode() != Controller::Mode::Safe) {
-                wheel::SetPermission(false, ++mode_generation);
-                power::SetMotionAllowed(false);
-                controller.EnterSafe(HAL_GetTick());
+        power::poll();
+        if (power::getStatus().fault != power::Fault::None || wheel::getStatus().fault != wheel::Fault::None) {
+            if (controller.getMode() != Controller::Mode::Safe) {
+                wheel::setPermission(false, ++modeGeneration);
+                power::setMotionAllowed(false);
+                controller.enterSafe(HAL_GetTick());
             }
         }
-        power::SetMotionAllowed(controller.GetMode() == Controller::Mode::Auto ||
-                                controller.GetMode() == Controller::Mode::Manual);
-        wheel::SetPermission(controller.GetMode() == Controller::Mode::Auto ||
-                             controller.GetMode() == Controller::Mode::Manual, mode_generation);
-        const auto manual = controller.ReadManualSetpoints(HAL_GetTick());
-        telem.mode = static_cast<std::uint8_t>(controller.GetMode());
-        telem.roll_cdeg = manual ? manual->roll_cdeg : 0;
-        telem.pitch_cdeg = manual ? manual->pitch_cdeg : 0;
+        power::setMotionAllowed(controller.getMode() == Controller::Mode::Auto ||
+                                controller.getMode() == Controller::Mode::Manual);
+        wheel::setPermission(controller.getMode() == Controller::Mode::Auto ||
+                             controller.getMode() == Controller::Mode::Manual, modeGeneration);
+        const auto yaw = controller.readManualYaw(HAL_GetTick());
+        if (!yaw) forwardedYaw.reset();
+        else if (!forwardedYaw || forwardedYaw->receivedAtMs != yaw->receivedAtMs ||
+                 forwardedYaw->dutyPermille != yaw->dutyPermille) {
+            // Forward once; preserve reception time, including while waiting for a slot.
+            (void)wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, modeGeneration});
+            forwardedYaw = yaw;
+        }
+        const auto manual = controller.readManualSetpoints(HAL_GetTick());
+        telem.mode = static_cast<std::uint8_t>(controller.getMode());
+        telem.rollCdeg = manual ? manual->rollCdeg : 0;
+        telem.pitchCdeg = manual ? manual->pitchCdeg : 0;
 
-        light::SetActive(controller.GetMode() == Controller::Mode::Auto ||
-                         controller.GetMode() == Controller::Mode::Manual);
-        light::Sample light_sample{};
-        const bool light_valid = light::ReadLatest(light_sample);
+        light::setActive(controller.getMode() == Controller::Mode::Auto ||
+                         controller.getMode() == Controller::Mode::Manual);
+        light::Sample lightSample{};
+        const bool lightValid = light::readLatest(lightSample);
         // Existing wire format has no validity field. Zero represents unavailable/dark;
-        // control consumers must use ReadLatest and front_usable instead.
+        // control consumers must use readLatest and frontUsable instead.
         for (unsigned i = 0; i < 4; ++i)
-            telem.ldr_front[i] = light_valid ? light_sample.raw.counts[i] : 0;
-        telem.yaw_cdeg = 0; // No measured yaw is available in this build.
+            telem.ldrFront[i] = lightValid ? lightSample.raw.counts[i] : 0;
+        telem.yawCdeg = 0; // No measured yaw is available in this build.
 
-        (void)CommsTask::publish_telemetry(telem);
+        (void)commsTask::publishTelemetry(telem);
 
 #ifdef CUBESAT_IMU_ENABLED
-        if ((loop_count % kImuReportDivisor) == 0U) {
-            ReportImu();
+        if ((loopCount % imuReportDivisor) == 0U) {
+            reportImu();
         }
 #endif
-        ++loop_count;
-        if ((loop_count % kLedDivisor) == 0U) {
+        ++loopCount;
+        if ((loopCount % ledDivisor) == 0U) {
             HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         }
 
-        vTaskDelayUntil(&next_wake, kLoopPeriod);
+        vTaskDelayUntil(&nextWake, loopPeriod);
     }
 }
 
 } // namespace
 
 extern "C" void Controller_Init(void) {
-    power::Init(); // One actuator at a time, with a settling gap.
-    wheel::Init(); // Command-driven PWM, bounded by the shared activity scheduler.
-    light::Init();
+    power::init(); // One actuator at a time, with a settling gap.
+    wheel::init(); // Command-driven PWM, bounded by the shared activity scheduler.
+    light::init();
 #ifdef CUBESAT_IMU_ENABLED
-    imu::Init();
+    imu::init();
 #endif
-    if (xTaskCreate(RunController, "controller", kStackWords, nullptr, kPriority, nullptr) != pdPASS) {
+    if (xTaskCreate(runController, "controller", stackWords, nullptr, priority, nullptr) != pdPASS) {
         Error_Handler();
     }
 }
