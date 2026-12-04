@@ -90,7 +90,8 @@ void runController(void*) {
             }
             const bool accepted = supervisor.handleCommand(cmd->payload, cmd->decodedAtMs, HAL_GetTick());
             const auto id = static_cast<cubeSatLink::CmdId>(cmd->payload.cmdId);
-            if (id == cubeSatLink::CmdId::StopMotion || id == cubeSatLink::CmdId::EmergencyDisable ||
+            if (id == cubeSatLink::CmdId::SetMode ||
+                id == cubeSatLink::CmdId::StopMotion || id == cubeSatLink::CmdId::EmergencyDisable ||
                 id == cubeSatLink::CmdId::ClearFaults || id == cubeSatLink::CmdId::GetStatus) {
                 (void)commsTask::publishCommandResult(cmd->payload.cmdId, accepted);
                 if (accepted && id == cubeSatLink::CmdId::GetStatus) statusRequested = true;

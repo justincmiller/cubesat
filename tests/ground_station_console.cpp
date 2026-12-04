@@ -7,6 +7,7 @@
 namespace {
 using cubeSatLink::CmdId;
 std::vector<cubeSatLink::CommandPayload> commands;
+unsigned badCrcSends = 0U;
 std::optional<cubeSatLink::TelemetryPayload> nextTelem;
 std::optional<cubeSatLink::ActuatorDiagnostics> nextStatus;
 std::optional<cubeSatLink::CommandResultPayload> nextResult;
@@ -183,6 +184,11 @@ void checkSupervisorConsole() {
     nextStatus->wheelFlags = (1U << cubeSatLink::autoYawStateShift) | cubeSatLink::autoYawBudgetExhaustedFlag;
     drainLinkRx(gConsoleState);
     assert(consoleTx.find("Auto yaw: budget exhausted") != std::string::npos);
+
+    badCrcSends = 0U;
+    deliver("badcrc\n");
+    drainAll();
+    assert(badCrcSends == 1U);
 }
 } // namespace
 
@@ -195,6 +201,10 @@ std::optional<cubeSatLink::CommandResultPayload> receiveCommandResult(TickType_t
 }
 bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept {
     commands.push_back(cmd);
+    return true;
+}
+bool sendCorruptedFrame() noexcept {
+    ++badCrcSends;
     return true;
 }
 std::optional<cubeSatLink::TelemetryPayload> receiveTelemetry(TickType_t) noexcept {

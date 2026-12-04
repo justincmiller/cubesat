@@ -12,6 +12,7 @@
 #include "queue.h"
 #include "task.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -73,6 +74,7 @@ struct AtomicStats {
 };
 
 AtomicStats gStats{};
+std::atomic<bool> gSendBadCrc{false};
 
 StaticQueue_t statusQueueControl{}, resultQueueControl{};
 std::uint8_t statusQueueStorage[sizeof(cubeSatLink::ActuatorDiagnostics)]{};
@@ -147,6 +149,18 @@ void drainOutgoingCommands() {
             gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
         }
     }
+    if (gSendBadCrc.exchange(false, std::memory_order_acq_rel)) {
+        std::array<std::byte, cubeSatLink::maxFrameLen> frame{};
+        const cubeSatLink::CommandPayload pingCmd{
+            static_cast<std::uint8_t>(cubeSatLink::CmdId::Ping), 1U, 0};
+        const std::size_t len =
+            cubeSatLink::encodeStruct(cubeSatLink::MsgType::Command, pingCmd, frame);
+        if (len > 0U) {
+            frame[len - 1U] ^= std::byte{0xFFU};
+            (void)HAL_UART_Transmit(&huart1, reinterpret_cast<const std::uint8_t*>(frame.data()),
+                                    static_cast<std::uint16_t>(len), txTimeoutTicks);
+        }
+    }
 }
 
 void runGsCommsTask(void*) {
@@ -183,6 +197,14 @@ bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept {
         return false;
     }
     return xQueueSend(gTxCmdQueue, &cmd, 0U) == pdTRUE;
+}
+
+bool sendCorruptedFrame() noexcept {
+    if (!gInitialized) {
+        return false;
+    }
+    gSendBadCrc.store(true, std::memory_order_release);
+    return true;
 }
 
 std::optional<cubeSatLink::TelemetryPayload> receiveTelemetry(TickType_t timeoutTicks) noexcept {

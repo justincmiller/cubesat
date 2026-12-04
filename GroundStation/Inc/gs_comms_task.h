@@ -63,6 +63,7 @@ struct Stats {
  * @return true if queued, false if the TX queue is full or not initialized.
  */
 [[nodiscard]] bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept;
+[[nodiscard]] bool sendCorruptedFrame() noexcept;
 [[nodiscard]] std::optional<cubeSatLink::ActuatorDiagnostics> receiveActuatorStatus(TickType_t timeoutTicks = 0) noexcept;
 [[nodiscard]] std::optional<cubeSatLink::CommandResultPayload> receiveCommandResult(TickType_t timeoutTicks = 0) noexcept;
 

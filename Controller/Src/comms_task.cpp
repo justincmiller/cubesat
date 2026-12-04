@@ -42,8 +42,8 @@ constexpr TickType_t txTimeoutTicks       = pdMS_TO_TICKS(50U); // Timeout for T
 constexpr std::uint32_t frameTimeoutTicks = pdMS_TO_TICKS(25U); // Timeout for Frame operations
 
 
-// commsTask is the sole transmitter on gLink, so no internal TX mutex is needed.
-cubeSatLink::UartLink gLink{huart1, /*useTxMutex=*/false};
+// commsTask is the sole transmitter on gLink (USART6 / J18), so no internal TX mutex is needed.
+cubeSatLink::UartLink gLink{huart6, /*useTxMutex=*/false};
 
 bool gInitialized = false;
 TaskHandle_t gCommsTaskHandle = nullptr;

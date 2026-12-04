@@ -68,6 +68,12 @@ struct ConsoleState {
     std::size_t lineLen{0U};
     bool discardLine{false};
     bool ignoreLfAfterCr{false};
+    bool modePending{false};
+    std::uint8_t pendingMode{0U};
+    TickType_t modeSentTick{0U};
+    bool hasLastTelemTick{false};
+    TickType_t lastTelemTick{0U};
+    std::uint32_t lastTelemDtMs{0U};
 };
 
 // Keep large buffers off the task stack to prevent stack overflow during vsnprintf.
@@ -142,11 +148,14 @@ void printHelp(const ConsoleState& state) {
         "    mode <0|1|2|3>        SetMode (0=Safe 1=Auto 2=Manual 3=Hibernation)\r\n"
         "    ctrl <arg0> <arg1>    ManualCtrl (arg0: 0..255, arg1: -32768..32767)\r\n"
         "    yaw <-250..250>       Manual yaw duty permille; 0 stops drive\r\n"
-        "    status               Request actuator status (commanded values)\r\n"
-        "    stop                 Cancel motion; retain panel holding PWM\r\n"
-        "    estop                Disable all actuator outputs and enter Safe\r\n"
-        "    recover              Clear recoverable faults in Safe; stay Safe\r\n"
+        "    status                Request actuator status (commanded values)\r\n"
+        "    stop                  Cancel motion; retain panel holding PWM\r\n"
+    );
+    consolePrintf(
+        "    estop                 Disable all actuator outputs and enter Safe\r\n"
+        "    recover               Clear recoverable faults in Safe; stay Safe\r\n"
         "    panel <left|right> <-45..45>  Manual panel target, integer degrees\r\n"
+        "    badcrc                Send Ping with corrupted CRC (VT-09)\r\n"
         "    send <id> [a0] [a1]   Send raw CommandPayload (cmd_id, arg0, arg1)\r\n"
         "\r\n"
     );
@@ -239,6 +248,13 @@ void printLinkStats(const ConsoleState& state) {
         static_cast<unsigned>(state.logCount),
         static_cast<unsigned>(telemLogCapacity)
     );
+    if (state.lastTelemDtMs > 0U) {
+        const std::uint32_t hzTenths = (10000U + (state.lastTelemDtMs / 2U)) / state.lastTelemDtMs;
+        consolePrintf("  Telem Rate   : %lu.%lu Hz (dt=%lu ms)\r\n",
+                      static_cast<unsigned long>(hzTenths / 10U),
+                      static_cast<unsigned long>(hzTenths % 10U),
+                      static_cast<unsigned long>(state.lastTelemDtMs));
+    }
     printDivider();
 }
 
@@ -364,6 +380,9 @@ void executeCommandLine(ConsoleState& state) {
             modeVal > static_cast<long>(cubeSatLink::SatMode::Hibernation)) {
             consolePrintf("Invalid mode value (0..3).\r\n");
         } else {
+            state.modePending = true;
+            state.pendingMode = static_cast<std::uint8_t>(modeVal);
+            state.modeSentTick = xTaskGetTickCount();
             sendAndReportCommand(
                 {static_cast<std::uint8_t>(cubeSatLink::CmdId::SetMode),
                  static_cast<std::uint8_t>(modeVal), 0},
@@ -397,6 +416,12 @@ void executeCommandLine(ConsoleState& state) {
                         std::strcmp(argv[0], "stop") == 0 ? cubeSatLink::CmdId::StopMotion :
                         std::strcmp(argv[0], "estop") == 0 ? cubeSatLink::CmdId::EmergencyDisable : cubeSatLink::CmdId::ClearFaults;
         sendAndReportCommand({static_cast<std::uint8_t>(id), 0, 0}, argv[0]);
+    } else if (argc == 1U && std::strcmp(argv[0], "badcrc") == 0) {
+        if (gsCommsTask::sendCorruptedFrame()) {
+            consolePrintf("TX BAD_CRC_PING (corrupted CRC; expect no ACK).\r\n");
+        } else {
+            consolePrintf("TX BAD_CRC_PING failed (comms not ready).\r\n");
+        }
     } else if (std::strcmp(argv[0], "ctrl") == 0 && argc == 3U) {
         long arg0 = 0;
         long arg1 = 0;
@@ -545,11 +570,37 @@ void drainLinkRx(ConsoleState& state) {
     }
 
     while (auto telem = gsCommsTask::receiveTelemetry(0U)) {
+        const TickType_t nowTick = xTaskGetTickCount();
+        if (state.hasLastTelemTick) {
+            state.lastTelemDtMs =
+                static_cast<std::uint32_t>((nowTick - state.lastTelemTick) * portTICK_PERIOD_MS);
+        }
+        state.lastTelemTick = nowTick;
+        state.hasLastTelemTick = true;
+
         recordTelemetryLog(state, *telem);
+
+        if (state.modePending && telem->mode == state.pendingMode) {
+            const std::uint32_t latencyMs =
+                static_cast<std::uint32_t>((nowTick - state.modeSentTick) * portTICK_PERIOD_MS);
+            state.modePending = false;
+            if (state.mode != PrintMode::Silent) {
+                consolePrintf("\r\x1b[2K[MODE] Transitioned to %s in %lu ms\r\n",
+                              satModeName(telem->mode), static_cast<unsigned long>(latencyMs));
+                printPrompt(state);
+            }
+        }
 
         if (state.mode == PrintMode::Live) {
             const gsCommsTask::Stats s = gsCommsTask::getStats();
-            consolePrintf("\r\x1b[2K[TELEM #%lu]", static_cast<unsigned long>(s.rxTelem));
+            const std::uint32_t dtMs = state.lastTelemDtMs;
+            const std::uint32_t hzTenths =
+                (dtMs > 0U) ? ((10000U + (dtMs / 2U)) / dtMs) : 0U;
+            consolePrintf("\r\x1b[2K[TELEM #%lu dt=%lums %lu.%luHz]",
+                          static_cast<unsigned long>(s.rxTelem),
+                          static_cast<unsigned long>(dtMs),
+                          static_cast<unsigned long>(hzTenths / 10U),
+                          static_cast<unsigned long>(hzTenths % 10U));
             printTelemetryLine("", *telem);
             printPrompt(state);
         }

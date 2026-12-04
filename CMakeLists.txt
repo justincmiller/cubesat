@@ -92,9 +92,6 @@ else()
         Controller/Src/LightProcessor.cpp
         Controller/Src/light_detection.cpp
         Controller/Src/light_adc.cpp
-        Core/Src/adc.c
-        Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_adc.c
-        Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_adc_ex.c
         Controller/Src/Controller.cpp
         Controller/Src/controller_task.cpp
         Controller/Src/comms_task.cpp
