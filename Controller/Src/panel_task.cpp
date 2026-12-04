@@ -37,46 +37,8 @@ void step() {
     // Round robin gives each panel an opportunity after a completed activity.
     for (unsigned offset = 0; offset < 2; ++offset) {
         const unsigned i = (nextPanel + offset) % 2;
-        const auto panel = static_cast<panels::Panel>(i);
         auto& control = controls[i];
         control.update(now);
-        if (control.isContinuous()) {
-            if (reservations[i] && !power::canContinue(load(i))) control.cancel();
-            const auto drive = control.nextContinuousDrive();
-            if (drive) {
-                if (*drive != 0) {
-                    if (!reservations[i]) {
-                        const auto result = power::requestStart(load(i));
-                        if (result == power::StartResult::Waiting) { control.setState(panels::State::Waiting); continue; }
-                        if (result == power::StartResult::Denied) { control.denyPower(); continue; }
-                        reservations[i] = true;
-                    }
-                    if (!power::canContinue(load(i))) {
-                        control.cancel();
-                        if (control.isDriving()) {
-                            if (!driver.setContinuousDrive(panel, 0)) { fault(panels::Fault::Driver); return; }
-                            control.appliedContinuousDrive(0, now);
-                        }
-                        continue;
-                    }
-                    if (!driver.setContinuousDrive(panel, *drive)) { fault(panels::Fault::Driver); return; }
-                    control.appliedContinuousDrive(*drive, now);
-                } else {
-                    if (!driver.setContinuousDrive(panel, 0)) { fault(panels::Fault::Driver); return; }
-                    control.appliedContinuousDrive(0, now);
-                }
-            } else if (control.settled(now)) {
-                if (control.getStatus().outputActive) {
-                    driver.disableChannel(panel);
-                    control.outputDisabled();
-                }
-                if (reservations[i]) {
-                    power::confirmStopped(load(i)); reservations[i] = false;
-                }
-                control.setState(control.enabled() ? panels::State::Ready : panels::State::Disabled);
-            } else control.setState(panels::State::Moving);
-            continue;
-        }
         if (reservations[i] && !power::canContinue(load(i))) control.cancel();
         const auto angle = control.nextAngle();
         if (angle) {
@@ -87,7 +49,7 @@ void step() {
                 reservations[i] = true;
             }
             if (!power::canContinue(load(i))) { control.cancel(); continue; }
-            if (!driver.setPosition(panel, *angle)) { fault(panels::Fault::Driver); return; }
+            if (!driver.setPosition(static_cast<panels::Panel>(i), *angle)) { fault(panels::Fault::Driver); return; }
             control.applied(*angle, now);
         } else if (control.settled(now)) {
             if (reservations[i]) {
@@ -134,22 +96,9 @@ bool submit(const Request& request) {
 void setPermission(bool enabled, std::uint32_t generation) {
     if (!initialized) return;
     taskENTER_CRITICAL();
-    const auto now = HAL_GetTick();
     const bool changed = permitted != enabled || permissionGeneration != generation;
     permitted = enabled; permissionGeneration = generation;
-    for (unsigned i = 0; i < 2; ++i) {
-        if (changed && controls[i].isContinuous() && controls[i].isDriving()) {
-            controls[i].update(now);
-            controls[i].setPermission(enabled, generation);
-            if (!driver.setContinuousDrive(static_cast<panels::Panel>(i), 0)) {
-                fault(panels::Fault::Driver);
-                break;
-            }
-            controls[i].appliedContinuousDrive(0, now);
-        } else {
-            controls[i].setPermission(enabled, generation);
-        }
-    }
+    for (auto& control : controls) control.setPermission(enabled, generation);
     taskEXIT_CRITICAL();
     // Also wake to drain settling reservations after inhibition.
     if (changed) xTaskNotifyGive(task);

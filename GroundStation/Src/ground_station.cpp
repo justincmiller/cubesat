@@ -164,7 +164,7 @@ void printHelp(const ConsoleState& state) {
     consolePrintf(
         "    estop                 Disable all actuator outputs and enter Safe\r\n"
         "    recover               Clear recoverable faults in Safe; stay Safe\r\n"
-        "    panel <left|right> <-45..45>  Manual panel target, integer degrees\r\n"
+        "    panel <left|right> <-90..90>  Manual panel target, integer degrees\r\n"
         "    badcrc                Send Ping with corrupted CRC (VT-09)\r\n"
         "    send <id> [a0] [a1]   Send raw CommandPayload (cmd_id, arg0, arg1)\r\n"
         "\r\n"
@@ -494,7 +494,7 @@ void executeCommandLine(ConsoleState& state) {
         const bool right = std::strcmp(argv[1], "right") == 0;
         if ((!left && !right) || !parseLong(argv[2], degrees) ||
             degrees < -cubeSatLink::manualPanelLimitCdeg / 100 || degrees > cubeSatLink::manualPanelLimitCdeg / 100) {
-            consolePrintf("Usage: panel <left|right> <-45..45 integer degrees>\r\n");
+            consolePrintf("Usage: panel <left|right> <-90..90 integer degrees>\r\n");
         } else {
             sendAndReportCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualPanel),
                                   static_cast<std::uint8_t>(right ? 1 : 0),

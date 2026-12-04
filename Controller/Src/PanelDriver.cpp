@@ -34,8 +34,13 @@ bool PanelDriver::init(const panels::Config& config) noexcept {
     TIM3->CR1 |= TIM_CR1_CEN;
     mReady = true; return true; // pins remain low GPIO until a permitted command
 }
-void PanelDriver::writePulse(unsigned i, std::uint16_t pulse) noexcept {
+bool PanelDriver::setPosition(panels::Panel panel, std::int16_t angle) noexcept {
+    const auto i = static_cast<unsigned>(panel);
+    if (!mReady || i >= 2) return false;
+    const auto& c = mConfig.calibration[i];
+    if (angle < c.minimumAngleCdeg || angle > c.maximumAngleCdeg) return false;
     // Caller's permission critical section covers bounded register writes only.
+    const auto pulse = panels::pulseForAngle(c, angle);
     const auto enable = i == 0 ? TIM_CCER_CC1E : TIM_CCER_CC2E;
     const unsigned pin = i == 0 ? 6U : 7U;
     const unsigned modeShift = pin * 2U;
@@ -48,38 +53,6 @@ void PanelDriver::writePulse(unsigned i, std::uint16_t pulse) noexcept {
         GPIOA->MODER = (GPIOA->MODER & ~(3U << modeShift)) | (2U << modeShift);
         TIM3->CCER |= enable;
     }
-}
-bool PanelDriver::setPosition(panels::Panel panel, std::int16_t angle) noexcept {
-    const auto i = static_cast<unsigned>(panel);
-    if (!mReady || i >= 2) return false;
-    const auto& c = mConfig.calibration[i];
-    if (c.mode != panels::Mode::Positional || angle < c.minimumAngleCdeg || angle > c.maximumAngleCdeg) return false;
-    writePulse(i, panels::pulseForAngle(c, angle));
     return true;
-}
-bool PanelDriver::setContinuousDrive(panels::Panel panel, std::int8_t direction) noexcept {
-    const auto i = static_cast<unsigned>(panel);
-    if (!mReady || i >= 2) return false;
-    const auto& c = mConfig.calibration[i];
-    if (c.mode != panels::Mode::Continuous || direction < -1 || direction > 1) return false;
-    writePulse(i, panels::pulseForContinuousDrive(c, direction));
-    return true;
-}
-void PanelDriver::disableChannel(panels::Panel panel) noexcept {
-    const auto i = static_cast<unsigned>(panel);
-    if (i >= 2) return;
-    if (RCC->APB1ENR & RCC_APB1ENR_TIM3EN) {
-        if (i == 0) {
-            TIM3->CCER &= ~TIM_CCER_CC1E;
-            TIM3->CCR1 = 0;
-        } else {
-            TIM3->CCER &= ~TIM_CCER_CC2E;
-            TIM3->CCR2 = 0;
-        }
-    }
-    const auto pinMask = i == 0 ? GPIO_PIN_6 : GPIO_PIN_7;
-    const unsigned modeShift = (i == 0 ? 6U : 7U) * 2U;
-    GPIOA->BSRR = pinMask << 16U;
-    GPIOA->MODER = (GPIOA->MODER & ~(3U << modeShift)) | (1U << modeShift);
 }
 void PanelDriver::disable() noexcept { Panel_DisableOutputs(); }
