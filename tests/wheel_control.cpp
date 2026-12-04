@@ -101,5 +101,61 @@ void driveWindow() {
     assert(control.setPermission(false, 1));
     assert(!control.getStatus().driveStartedAtMs);
 }
+void softRampDown() {
+    WheelControl invalid({{true, 400, 60}, 100, 500, 1001}, true);
+    assert(!invalid.getStatus().hardwareReady);
+    WheelControl zeroRamp({{true, 400, 60}, 100, 500, 0}, true);
+    assert(zeroRamp.getStatus().hardwareReady);
+
+    WheelControl control({{true, 400, 60}, 100, 500, 25}, true);
+    assert(control.setPermission(true, 1));
+
+    // Soft stop on explicit zero command ramps down by rampDownStepPermille.
+    assert(control.submit({200, 0, 500, 1, 0, true}, 0));
+    apply(control, 0, 100); apply(control, 20, 200);
+    assert(control.submit({0, 21, 500, 1, 0, true}, 21));
+    for (int expected = 175, now = 40; expected >= 0; expected -= 25, now += 20) {
+        apply(control, static_cast<std::uint32_t>(now), expected);
+    }
+    assert(control.getStatus().state == State::Ready);
+    apply(control, 200, 0);
+
+    // Reducing magnitude uses rampDownStepPermille; accelerating uses rampStepPermille.
+    assert(control.submit({150, 200, 100, 1, 0, true}, 200));
+    apply(control, 200, 100); apply(control, 220, 150);
+    assert(control.submit({100, 221, 100, 1, 0, true}, 221));
+    apply(control, 240, 125); apply(control, 260, 100);
+    assert(control.submit({200, 261, 40, 1, 0, true}, 261));
+    apply(control, 280, 200);
+
+    // Command expiry sets commandExpired and ramps down across subsequent ticks with no request.
+    apply(control, 301, 175);
+    assert(control.getStatus().commandExpired && control.getStatus().state == State::Driving);
+    for (int expected = 150, now = 320; expected >= 0; expected -= 25, now += 20) {
+        apply(control, static_cast<std::uint32_t>(now), expected);
+    }
+    assert(control.getStatus().state == State::Ready);
+    apply(control, 460, 0);
+
+    // Reversal with softStop ramps down at rampDownStepPermille before reversalDelayMs and ramp-up.
+    assert(control.submit({-100, 500, 500, 1, 0, true}, 500));
+    apply(control, 500, -100);
+    assert(control.submit({200, 501, 500, 1, 0, true}, 501));
+    apply(control, 520, -75); apply(control, 540, -50); apply(control, 560, -25); apply(control, 580, 0);
+    apply(control, 639, 0); apply(control, 640, 100); apply(control, 660, 200);
+
+    // Permission revocation and faults still cut output immediately mid-ramp-down.
+    assert(control.submit({0, 661, 500, 1, 0, true}, 661));
+    apply(control, 680, 175);
+    assert(control.setPermission(false, 2));
+    apply(control, 700, 0);
+    assert(control.setPermission(true, 3));
+    assert(control.submit({100, 701, 500, 3, 0, true}, 701));
+    apply(control, 720, 100);
+    assert(control.submit({0, 721, 500, 3, 0, true}, 721));
+    apply(control, 740, 75);
+    control.latchFault(Fault::Emergency);
+    apply(control, 760, 0);
 }
-int main() { validation(); reversalAndStop(); transitionsAndFaults(); clockWrap(); driveWindow(); }
+}
+int main() { validation(); reversalAndStop(); transitionsAndFaults(); clockWrap(); driveWindow(); softRampDown(); }

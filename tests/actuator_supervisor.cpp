@@ -238,6 +238,50 @@ void wrap() {
     assert(!supervisor.handleCommand({0x13, 0, 100}, UINT32_MAX - 5, 0));
     assert(send(supervisor, CmdId::ManualYaw, 1, 0, 100)); cycle(supervisor, 100); assert(wheelOutput);
 }
+void manualSoftRampDown() {
+    reset(); Controller controller; actuators::Supervisor supervisor(controller);
+    assert(send(supervisor, CmdId::SetMode, 0, 2));
+
+    // Manual yaw 0 ramps down by 10 permille per 20 ms and releases power at 0.
+    assert(send(supervisor, CmdId::ManualYaw, 1, 0, 100));
+    cycle(supervisor, 20); assert(wheelOutput == 100);
+    assert(send(supervisor, CmdId::ManualYaw, 21, 0, 0));
+    for (int expected = 90, now = 40; expected > 0; expected -= 10, now += 20) {
+        cycle(supervisor, static_cast<std::uint32_t>(now));
+        assert(wheelOutput == expected && power::getStatus().activeMask == 1);
+    }
+    cycle(supervisor, 220);
+    assert(wheelOutput == 0 && power::getStatus().activeMask == 0);
+
+    // Full 1000 permille manual command expiring at 3000 ms completes 2000 ms ramp-down without ActivityTimeout.
+    assert(send(supervisor, CmdId::ManualYaw, 350, 0, 1000));
+    for (std::uint32_t now = 360; now <= 440; now += 20) cycle(supervisor, now);
+    assert(wheelOutput == 1000);
+    cycle(supervisor, 3340); assert(wheelOutput == 1000);
+    for (int expected = 990, now = 3360; expected > 0; expected -= 10, now += 20) {
+        cycle(supervisor, static_cast<std::uint32_t>(now));
+        assert(wheelOutput == expected);
+        assert(power::getStatus().activeMask == 1 && power::getStatus().fault == power::Fault::None);
+    }
+    cycle(supervisor, 5340);
+    assert(wheelOutput == 0 && power::getStatus().activeMask == 0);
+    assert(controller.getMode() == Mode::Manual && power::getStatus().fault == power::Fault::None);
+
+    // StopMotion and mode changes still cut output immediately mid-ramp-down.
+    assert(send(supervisor, CmdId::ManualYaw, 5500, 0, 200));
+    cycle(supervisor, 5520); assert(wheelOutput == 200);
+    assert(send(supervisor, CmdId::ManualYaw, 5521, 0, 0));
+    cycle(supervisor, 5540); assert(wheelOutput == 190);
+    assert(send(supervisor, CmdId::StopMotion, 5541));
+    assert(wheelOutput == 0 && power::getStatus().activeMask == 0);
+
+    assert(send(supervisor, CmdId::ManualYaw, 5700, 0, 200));
+    cycle(supervisor, 5720); assert(wheelOutput == 200);
+    assert(send(supervisor, CmdId::ManualYaw, 5721, 0, 0));
+    cycle(supervisor, 5740); assert(wheelOutput == 190);
+    assert(send(supervisor, CmdId::SetMode, 5741, 3));
+    assert(wheelOutput == 0 && power::getStatus().activeMask == 0);
+}
 }
 int main() {
     automaticYaw();
@@ -246,4 +290,5 @@ int main() {
     stopAndRecovery();
     powerFaultAndRefusals();
     wrap();
+    manualSoftRampDown();
 }

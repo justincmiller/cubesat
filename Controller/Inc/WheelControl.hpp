@@ -26,5 +26,6 @@ private:
     std::optional<Request> mRequest{};
     int mLastSign{};
     std::uint32_t mZeroSince{};
+    bool mSoftStopActive{false};
 };
 }

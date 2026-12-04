@@ -166,7 +166,7 @@ void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample) {
     const auto yaw = mController.readManualYaw(now);
     if (!yaw) mForwardedYaw.reset();
     else if (!mForwardedYaw || mForwardedYaw->receivedAtMs != yaw->receivedAtMs || mForwardedYaw->dutyPermille != yaw->dutyPermille) {
-        if (wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, mModeGeneration})) mForwardedYaw = yaw;
+        if (wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, mModeGeneration, 0U, true})) mForwardedYaw = yaw;
     }
     capture(now);
 }

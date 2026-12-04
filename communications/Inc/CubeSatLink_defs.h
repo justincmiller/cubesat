@@ -33,7 +33,7 @@ enum class CmdId : std::uint8_t {
 };
 
 inline constexpr std::int16_t manualYawLimitPermille = 1000;
-inline constexpr std::uint32_t manualCommandTimeoutMs = 3000U;
+inline constexpr std::uint32_t manualCommandTimeoutMs = 500U;
 inline constexpr std::int16_t manualPanelLimitCdeg = 4500; // provisional command envelope
 
 enum class SatMode : std::uint8_t {

@@ -107,7 +107,12 @@ int main() {
     runCycle(241); assert(output == 0);
     // Feed a decoded manual command through Controller and the actual wheel mailbox.
     reservation = false; testNowMs = 0; failDriver = false;
-    power::init(); wheel::init(); power::setMotionAllowed(true); wheel::setPermission(true, 1);
+    power::Config manualPower{};
+    manualPower.maximumActivityMs[0] = Controller::commandTimeoutMs + 500U;
+    wheel::Config manualWheel{};
+    manualWheel.maximumRequestMs = Controller::commandTimeoutMs;
+    power::init(manualPower); wheel::init(manualWheel);
+    power::setMotionAllowed(true); wheel::setPermission(true, 1);
     Controller controller;
     assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::SetMode), 2, 0}, 0, 0));
     assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 100}, 1, 100));
@@ -116,18 +121,50 @@ int main() {
     testNowMs = 100;
     assert(wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, 1}));
     runCycle(100); assert(output == 50);
-    runCycle(500); assert(output == 100);
-    runCycle(501); assert(output == 0); // expires from decode, not forwarding time
+    runCycle(Controller::commandTimeoutMs); assert(output == 100);
+    runCycle(Controller::commandTimeoutMs + 1U); assert(output == 0); // expires from decode, not forwarding time
 
-    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 100}, 602, 602));
-    auto fresh = controller.readManualYaw(602);
-    testNowMs = 602;
+    const auto next = Controller::commandTimeoutMs + 102U;
+    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 100}, next, next));
+    auto fresh = controller.readManualYaw(next);
+    testNowMs = next;
     assert(wheel::submit({fresh->dutyPermille, fresh->receivedAtMs, fresh->validForMs, 1}));
-    runCycle(602); assert(output == 50);
-    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 0}, 602, 603));
-    fresh = controller.readManualYaw(603);
-    testNowMs = 603;
+    runCycle(next); assert(output == 50);
+    assert(controller.handleCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0, 0}, next, next + 1U));
+    fresh = controller.readManualYaw(next + 1U);
+    testNowMs = next + 1U;
     assert(wheel::submit({fresh->dutyPermille, fresh->receivedAtMs, fresh->validForMs, 1}));
-    runCycle(603); assert(output == 0); // equal-timestamp explicit stop is honored
+    runCycle(next + 1U); assert(output == 0); // equal-timestamp explicit stop is honored
 
+    // Soft ramp-down keeps power reservation until duty reaches zero, while emergency/permission still cut immediately.
+    const wheel::Config softConfig{{true, 400, 60}, 100, 500, 25};
+    reservation = false; power::init(); wheel::init(softConfig);
+    power::setMotionAllowed(true); wheel::setPermission(true, 1);
+    testNowMs = 0;
+    assert(wheel::submit({100, 0, 40, 1, 0, true}));
+    runCycle(0); assert(output == 100 && power::getStatus().activeMask == 1);
+    runCycle(40); assert(output == 75 && wheel::getStatus().commandExpired && power::getStatus().activeMask == 1);
+    runCycle(60); assert(output == 50 && power::getStatus().activeMask == 1);
+    runCycle(80); assert(output == 25 && power::getStatus().activeMask == 1);
+    runCycle(100); assert(output == 0 && power::getStatus().activeMask == 0);
+
+    testNowMs = 200;
+    assert(wheel::submit({100, 200, 500, 1, 0, true}));
+    runCycle(200); assert(output == 100 && power::getStatus().activeMask == 1);
+    testNowMs = 220;
+    assert(wheel::submit({0, 220, 500, 1, 0, true}));
+    runCycle(220); assert(output == 75 && power::getStatus().activeMask == 1);
+    wheel::emergencyDisable();
+    assert(output == 0 && power::getStatus().activeMask == 0);
+
+    wheel::setPermission(false, 2); assert(wheel::clearFault());
+    wheel::setPermission(true, 3);
+    testNowMs = 350;
+    assert(wheel::submit({100, 350, 500, 3, 0, true}));
+    runCycle(350); assert(output == 100 && power::getStatus().activeMask == 1);
+    testNowMs = 370;
+    assert(wheel::submit({0, 370, 500, 3, 0, true}));
+    runCycle(370); assert(output == 75 && power::getStatus().activeMask == 1);
+    wheel::setPermission(false, 4);
+    assert(output == 0 && power::getStatus().activeMask == 0);
 }
