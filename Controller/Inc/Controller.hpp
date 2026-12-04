@@ -22,7 +22,7 @@ public:
     };
 
     // Bench timeout for decoded commands. Actuator timing requires separate verification.
-    static constexpr std::uint32_t commandTimeoutMs = 500U;
+    static constexpr std::uint32_t commandTimeoutMs = cubeSatLink::manualCommandTimeoutMs;
 
     [[nodiscard]] bool handleCommand(const cubeSatLink::CommandPayload& command,
                                      std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept;

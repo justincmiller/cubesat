@@ -82,20 +82,21 @@ void controllerAndWire() {
     assert(controller.handleCommand(right, 250, 250));
     assert(controller.handleCommand({static_cast<std::uint8_t>(CmdId::ManualYaw), 0, 100}, 300, 300));
     assert(controller.handleCommand(mode, 400, 400)); // no lifetime renewal
-    auto setpoint = controller.readManualPanel(Panel::Left, 510);
-    assert(setpoint && setpoint->issuedAtMs == 11 && setpoint->validForMs == 500);
-    assert(!controller.readManualPanel(Panel::Left, 511));
-    assert(controller.readManualPanel(Panel::Right, 511));
-    assert(controller.readManualYaw(511));
-    assert(!controller.readManualPanel(Panel::Right, 750));
-    assert(controller.handleCommand(left, 751, 751));
-    controller.enterSafe(752);
-    assert(!controller.readManualPanel(Panel::Left, 752));
-    assert(controller.handleCommand(mode, 753, 753));
-    assert(!controller.handleCommand(left, 751, 754));
-    assert(!controller.readManualPanel(static_cast<Panel>(255), 754));
-    assert(controller.handleCommand({static_cast<std::uint8_t>(CmdId::SetMode), 1, 0}, 755, 755));
-    assert(!controller.handleCommand(left, 756, 756));
+    constexpr auto timeout = Controller::commandTimeoutMs;
+    auto setpoint = controller.readManualPanel(Panel::Left, 10U + timeout);
+    assert(setpoint && setpoint->issuedAtMs == 11 && setpoint->validForMs == timeout);
+    assert(!controller.readManualPanel(Panel::Left, 11U + timeout));
+    assert(controller.readManualPanel(Panel::Right, 11U + timeout));
+    assert(controller.readManualYaw(11U + timeout));
+    assert(!controller.readManualPanel(Panel::Right, 250U + timeout));
+    assert(controller.handleCommand(left, 251U + timeout, 251U + timeout));
+    controller.enterSafe(252U + timeout);
+    assert(!controller.readManualPanel(Panel::Left, 252U + timeout));
+    assert(controller.handleCommand(mode, 253U + timeout, 253U + timeout));
+    assert(!controller.handleCommand(left, 251U + timeout, 254U + timeout));
+    assert(!controller.readManualPanel(static_cast<Panel>(255), 254U + timeout));
+    assert(controller.handleCommand({static_cast<std::uint8_t>(CmdId::SetMode), 1, 0}, 255U + timeout, 255U + timeout));
+    assert(!controller.handleCommand(left, 256U + timeout, 256U + timeout));
     static_assert(static_cast<unsigned>(CmdId::ManualPanel) == 0x14);
     static_assert(static_cast<unsigned>(CmdId::ManualCtrl) == 0x11);
     std::array<std::byte, maxFrameLen> buffer{};
@@ -108,8 +109,9 @@ void controllerAndWire() {
     Controller wrap;
     assert(wrap.handleCommand(mode, UINT32_MAX - 10, UINT32_MAX - 10));
     assert(wrap.handleCommand(left, UINT32_MAX - 5, 0));
-    assert(wrap.readManualPanel(Panel::Left, 493));
-    assert(!wrap.readManualPanel(Panel::Left, 494));
+    constexpr std::uint32_t wrapExpires = (UINT32_MAX - 5U) + timeout;
+    assert(wrap.readManualPanel(Panel::Left, wrapExpires - 1U));
+    assert(!wrap.readManualPanel(Panel::Left, wrapExpires));
 }
 }
 int main() { logic(); controllerAndWire(); }

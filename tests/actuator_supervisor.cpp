@@ -37,8 +37,8 @@ void cycle(actuators::Supervisor& supervisor, std::uint32_t now) {
 void stopAndRecovery() {
     reset(); Controller controller; actuators::Supervisor supervisor(controller);
     assert(send(supervisor, CmdId::SetMode, 0, 2));
-    assert(send(supervisor, CmdId::ManualYaw, 1, 0, 100));
-    cycle(supervisor, 20); assert(wheelOutput == 50);
+    assert(send(supervisor, CmdId::ManualYaw, 1, 0, 400));
+    cycle(supervisor, 20); assert(wheelOutput == 200);
     assert(send(supervisor, CmdId::ManualPanel, 21, 0, 1000));
     cycle(supervisor, 40); assert(!panelOutput[0]);
     assert(send(supervisor, CmdId::StopMotion, 41));
@@ -73,8 +73,8 @@ void stopAndRecovery() {
     assert(!supervisor.handleCommand({0x10, 2, 0}, 400, 420)); // queued old activation rejected
     assert(send(supervisor, CmdId::SetMode, 421, 2)); cycle(supervisor, 440);
     assert(!wheelOutput && !panelOutput[0]);
-    assert(send(supervisor, CmdId::ManualYaw, 441, 0, -100)); cycle(supervisor, 460); assert(!wheelOutput);
-    cycle(supervisor, 500); assert(wheelOutput == -50); // emergency release also observes the shared gap
+    assert(send(supervisor, CmdId::ManualYaw, 441, 0, -400)); cycle(supervisor, 460); assert(!wheelOutput);
+    cycle(supervisor, 500); assert(wheelOutput == -200); // emergency release also observes the shared gap
 }
 void powerFaultAndRefusals() {
     reset(); Controller controller; actuators::Supervisor supervisor(controller);
@@ -82,15 +82,16 @@ void powerFaultAndRefusals() {
     assert(!send(supervisor, CmdId::EmergencyDisable, 0, 0, 1));
     assert(!send(supervisor, CmdId::GetStatus, 0, 1));
     assert(!supervisor.handleCommand({0x16, 0, 0}, 1, 0)); // future
-    assert(!supervisor.handleCommand({0x16, 0, 0}, 0, 500)); // stale
+    assert(!supervisor.handleCommand({0x16, 0, 0}, 0, Controller::commandTimeoutMs)); // stale
     assert(send(supervisor, CmdId::SetMode, 0, 2));
-    for (unsigned now = 1; now < 1001; now += 20) {
+    const auto maxActivityMs = actuators::calibratedConfig().power.maximumActivityMs[0];
+    for (unsigned now = 1; now < 1U + maxActivityMs; now += 20) {
         assert(send(supervisor, CmdId::ManualYaw, now, 0, 100)); cycle(supervisor, now);
     }
-    cycle(supervisor, 1001); assert(controller.getMode() == Mode::Safe);
+    cycle(supervisor, 1U + maxActivityMs); assert(controller.getMode() == Mode::Safe);
     assert(power::getStatus().fault == power::Fault::ActivityTimeout && !wheelOutput);
-    assert(send(supervisor, CmdId::ClearFaults, 1002));
-    cycle(supervisor, 1020); assert(power::getStatus().fault == power::Fault::None);
+    assert(send(supervisor, CmdId::ClearFaults, 2U + maxActivityMs));
+    cycle(supervisor, 20U + maxActivityMs); assert(power::getStatus().fault == power::Fault::None);
     assert(controller.getMode() == Mode::Safe && !wheelOutput);
 
     reset(); Controller heldController; actuators::Supervisor held(heldController);
@@ -221,11 +222,11 @@ void yawWaitsForPanel() {
     }
     step(320);
     assert(wheelOutput && wheel::getStatus().driveStartedAtMs == 320);
-    for (std::uint32_t now = 340; now < 520; now += 20) {
+    for (std::uint32_t now = 340; now < 620; now += 20) {
         step(now);
         assert(wheelOutput && wheel::getStatus().driveStartedAtMs == 320);
     }
-    step(520);
+    step(620);
     assert(!wheelOutput);
 }
 void wrap() {

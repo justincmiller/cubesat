@@ -29,6 +29,7 @@ constexpr std::uint32_t ledDivisor     = 25U; // 25 * 20 ms = 500 ms heartbeat b
 constexpr std::size_t cmdLineMaxLen    = 96U;
 constexpr std::size_t printBufLen      = 512U;
 constexpr std::size_t telemLogCapacity = 32U;
+constexpr std::size_t cmdHistoryCapacity = 8U;
 constexpr UBaseType_t consoleRxQueueLength = 512U;
 constexpr std::size_t maxConsoleRxBytesPerCycle = 128U;
 
@@ -66,6 +67,13 @@ struct ConsoleState {
     std::uint32_t logSeq{0U};
     char lineBuf[cmdLineMaxLen]{};
     std::size_t lineLen{0U};
+    char history[cmdHistoryCapacity][cmdLineMaxLen]{};
+    std::size_t historyHead{0U};
+    std::size_t historyCount{0U};
+    std::size_t historyOffset{0U};
+    char savedLineBuf[cmdLineMaxLen]{};
+    std::size_t savedLineLen{0U};
+    std::uint8_t escState{0U};
     bool discardLine{false};
     bool ignoreLfAfterCr{false};
     bool modePending{false};
@@ -147,9 +155,11 @@ void printHelp(const ConsoleState& state) {
         "    ping                  Send Ping (expects Ack)\r\n"
         "    mode <0|1|2|3>        SetMode (0=Safe 1=Auto 2=Manual 3=Hibernation)\r\n"
         "    ctrl <arg0> <arg1>    ManualCtrl (arg0: 0..255, arg1: -32768..32767)\r\n"
-        "    yaw <-250..250>       Manual yaw duty permille; 0 stops drive\r\n"
+        "    yaw <-%d..%d>     Manual yaw duty permille; 0 stops drive\r\n"
         "    status                Request actuator status (commanded values)\r\n"
-        "    stop                  Cancel motion; retain panel holding PWM\r\n"
+        "    stop                  Cancel motion; retain panel holding PWM\r\n",
+        static_cast<int>(cubeSatLink::manualYawLimitPermille),
+        static_cast<int>(cubeSatLink::manualYawLimitPermille)
     );
     consolePrintf(
         "    estop                 Disable all actuator outputs and enter Safe\r\n"
@@ -163,7 +173,7 @@ void printHelp(const ConsoleState& state) {
         "  Telemetry & Diagnostics:\r\n"
         "    logs [n] | log [n]    Show last n telemetry logs (max %u, default all)\r\n"
         "    clear                 Clear stored telemetry logs\r\n"
-        "    stats                 Print USART1 link & task statistics\r\n"
+        "    stats                 Print USART6 link & task statistics\r\n"
         "    last                  Print link stats + most recent telemetry\r\n"
         "\r\n",
         static_cast<unsigned>(telemLogCapacity)
@@ -173,6 +183,7 @@ void printHelp(const ConsoleState& state) {
         "    live | telem          Print all incoming telemetry and acks\r\n"
         "    cmd  | quiet          Pause live telemetry prints (still prints acks)\r\n"
         "    silent | none         Suppress all async RX prints\r\n"
+        "    Up / Down             Recall previous commands\r\n"
         "    help | ?              Show this command reference\r\n"
     );
     printDivider();
@@ -295,6 +306,83 @@ void sendAndReportCommand(const cubeSatLink::CommandPayload& cmd, const char* la
     }
 }
 
+void redrawPromptLine(const ConsoleState& state) {
+    consoleWrite("\r\x1b[2K", 5U);
+    printPrompt(state);
+}
+
+void recordCommandHistory(ConsoleState& state) {
+    bool hasNonSpace = false;
+    for (std::size_t i = 0U; i < state.lineLen; ++i) {
+        if (!std::isspace(static_cast<unsigned char>(state.lineBuf[i]))) {
+            hasNonSpace = true;
+            break;
+        }
+    }
+    if (!hasNonSpace) {
+        return;
+    }
+
+    if (state.historyCount > 0U) {
+        const std::size_t lastIdx =
+            (state.historyHead + cmdHistoryCapacity - 1U) % cmdHistoryCapacity;
+        const char* lastEntry = state.history[lastIdx];
+        if (std::strlen(lastEntry) == state.lineLen &&
+            std::memcmp(lastEntry, state.lineBuf, state.lineLen) == 0) {
+            return;
+        }
+    }
+
+    std::memcpy(state.history[state.historyHead], state.lineBuf, state.lineLen);
+    state.history[state.historyHead][state.lineLen] = '\0';
+    state.historyHead = (state.historyHead + 1U) % cmdHistoryCapacity;
+    if (state.historyCount < cmdHistoryCapacity) {
+        ++state.historyCount;
+    }
+}
+
+void recallHistory(ConsoleState& state, bool older) {
+    if (state.historyCount == 0U) {
+        return;
+    }
+
+    if (older) {
+        if (state.historyOffset == 0U) {
+            std::memcpy(state.savedLineBuf, state.lineBuf, state.lineLen);
+            state.savedLineLen = state.lineLen;
+        }
+        if (state.historyOffset >= state.historyCount) {
+            return;
+        }
+        ++state.historyOffset;
+        const std::size_t idx =
+            (state.historyHead + cmdHistoryCapacity - state.historyOffset) % cmdHistoryCapacity;
+        const char* entry = state.history[idx];
+        const std::size_t len = std::strlen(entry);
+        std::memcpy(state.lineBuf, entry, len);
+        state.lineLen = len;
+        redrawPromptLine(state);
+        return;
+    }
+
+    if (state.historyOffset == 0U) {
+        return;
+    }
+    --state.historyOffset;
+    if (state.historyOffset == 0U) {
+        std::memcpy(state.lineBuf, state.savedLineBuf, state.savedLineLen);
+        state.lineLen = state.savedLineLen;
+    } else {
+        const std::size_t idx =
+            (state.historyHead + cmdHistoryCapacity - state.historyOffset) % cmdHistoryCapacity;
+        const char* entry = state.history[idx];
+        const std::size_t len = std::strlen(entry);
+        std::memcpy(state.lineBuf, entry, len);
+        state.lineLen = len;
+    }
+    redrawPromptLine(state);
+}
+
 void executeCommandLine(ConsoleState& state) {
     state.lineBuf[state.lineLen] = '\0';
 
@@ -393,7 +481,9 @@ void executeCommandLine(ConsoleState& state) {
         long dutyPermille = 0;
         if (!parseLong(argv[1], dutyPermille) || dutyPermille < -cubeSatLink::manualYawLimitPermille ||
             dutyPermille > cubeSatLink::manualYawLimitPermille) {
-            consolePrintf("Invalid yaw duty (-250..250 permille).\r\n");
+            consolePrintf("Invalid yaw duty (-%d..%d permille).\r\n",
+                          static_cast<int>(cubeSatLink::manualYawLimitPermille),
+                          static_cast<int>(cubeSatLink::manualYawLimitPermille));
         } else {
             sendAndReportCommand({static_cast<std::uint8_t>(cubeSatLink::CmdId::ManualYaw), 0,
                                   static_cast<std::int16_t>(dutyPermille)}, "MANUAL_YAW");
@@ -460,6 +550,9 @@ void processConsoleByte(ConsoleState& state, ConsoleRxByte input) {
         state.lineLen = 0U;
         state.discardLine = true;
         state.ignoreLfAfterCr = false;
+        state.escState = 0U;
+        state.historyOffset = 0U;
+        state.savedLineLen = 0U;
     }
 
     const std::uint8_t ch = input.value;
@@ -472,14 +565,18 @@ void processConsoleByte(ConsoleState& state, ConsoleRxByte input) {
 
     if (ch == '\r' || ch == '\n') {
         state.ignoreLfAfterCr = ch == '\r';
+        state.escState = 0U;
         consoleWrite("\r\n", 2U);
         if (state.discardLine) {
             consolePrintf("Console input lost or too long. Re-enter command.\r\n");
         } else {
+            recordCommandHistory(state);
             executeCommandLine(state);
         }
         state.lineLen = 0U;
         state.discardLine = false;
+        state.historyOffset = 0U;
+        state.savedLineLen = 0U;
         printPrompt(state);
         return;
     }
@@ -488,18 +585,54 @@ void processConsoleByte(ConsoleState& state, ConsoleRxByte input) {
         return;
     }
 
+    if (state.escState == 1U) {
+        if (ch == '[' || ch == 'O') {
+            state.escState = 2U;
+            return;
+        }
+        state.escState = 0U;
+    } else if (state.escState == 2U) {
+        if (ch >= 0x30U && ch <= 0x3FU) {
+            state.escState = 3U;
+            return;
+        }
+        state.escState = 0U;
+        if (ch == 'A') {
+            recallHistory(state, true);
+        } else if (ch == 'B') {
+            recallHistory(state, false);
+        }
+        return;
+    } else if (state.escState == 3U) {
+        if ((ch >= 0x40U && ch <= 0x7EU) || ch < 0x20U || ch > 0x3FU) {
+            state.escState = 0U;
+        }
+        return;
+    }
+
+    if (ch == 0x1BU) {
+        state.escState = 1U;
+        return;
+    }
+
     if (ch == '\b' || ch == 0x7FU) {
         if (state.lineLen > 0U) {
             --state.lineLen;
             consoleWrite("\b \b", 3U);
         }
+        state.historyOffset = 0U;
+        state.savedLineLen = 0U;
     } else if (ch >= 0x20U && ch <= 0x7EU) {
         if (state.lineLen == cmdLineMaxLen - 1U) {
             state.lineLen = 0U;
             state.discardLine = true;
+            state.historyOffset = 0U;
+            state.savedLineLen = 0U;
             return;
         }
         state.lineBuf[state.lineLen++] = static_cast<char>(ch);
+        state.historyOffset = 0U;
+        state.savedLineLen = 0U;
         consoleWrite(reinterpret_cast<const char*>(&ch), 1U);
     }
 }

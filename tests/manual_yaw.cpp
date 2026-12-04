@@ -21,49 +21,52 @@ void checkValidation() {
     assert(controller.handleCommand(modeCommand(2), 10, 10));
     assert(!controller.handleCommand(yawCommand(100), 9, 11));
     assert(!controller.handleCommand(yawCommand(100), 10, 11));
-    assert(!controller.handleCommand(yawCommand(251), 11, 11));
-    assert(!controller.handleCommand(yawCommand(-251), 11, 11));
+    assert(!controller.handleCommand(yawCommand(manualYawLimitPermille + 1), 11, 11));
+    assert(!controller.handleCommand(yawCommand(-(manualYawLimitPermille + 1)), 11, 11));
     assert(!controller.handleCommand(yawCommand(std::numeric_limits<std::int16_t>::min()), 11, 11));
     auto reserved = yawCommand(100); reserved.arg0 = 1;
     assert(!controller.handleCommand(reserved, 11, 11));
     assert(!controller.handleCommand(yawCommand(100), 12, 11)); // future timestamp
-    assert(controller.handleCommand(yawCommand(250), 11, 11));
+    assert(controller.handleCommand(yawCommand(manualYawLimitPermille), 11, 11));
     const auto yaw = controller.readManualYaw(12);
-    assert(yaw && yaw->dutyPermille == 250 && yaw->receivedAtMs == 11 && yaw->validForMs == 500);
-    assert(!controller.handleCommand(yawCommand(-250), 11, 12)); // repeated timestamp
+    assert(yaw && yaw->dutyPermille == manualYawLimitPermille && yaw->receivedAtMs == 11 &&
+           yaw->validForMs == Controller::commandTimeoutMs);
+    assert(!controller.handleCommand(yawCommand(-manualYawLimitPermille), 11, 12)); // repeated timestamp
     assert(controller.handleCommand(yawCommand(0), 11, 12)); // same-tick stop wins
     assert(controller.readManualYaw(12)->dutyPermille == 0);
-    assert(controller.handleCommand(yawCommand(-250), 13, 13));
+    assert(controller.handleCommand(yawCommand(-manualYawLimitPermille), 13, 13));
     assert(!controller.handleCommand(yawCommand(100), 12, 14)); // delayed replacement
     assert(controller.handleCommand(modeCommand(2), 100, 100)); // no lifetime renewal
-    assert(controller.readManualYaw(512));
-    assert(!controller.readManualYaw(513));
-    assert(!controller.handleCommand(yawCommand(100), 13, 513));
-    assert(controller.handleCommand(yawCommand(100), 514, 514));
-    assert(!controller.handleCommand(modeCommand(255), 515, 515));
-    assert(controller.readManualYaw(515));
-    controller.enterSafe(516);
-    assert(!controller.readManualYaw(516));
-    assert(!controller.handleCommand(yawCommand(100), 517, 517));
-    assert(controller.handleCommand(modeCommand(1), 518, 518));
-    assert(!controller.handleCommand(yawCommand(100), 519, 519));
+    constexpr auto expiresAt = 13U + Controller::commandTimeoutMs;
+    assert(controller.readManualYaw(expiresAt - 1U));
+    assert(!controller.readManualYaw(expiresAt));
+    assert(!controller.handleCommand(yawCommand(100), 13, expiresAt));
+    assert(controller.handleCommand(yawCommand(100), expiresAt + 1U, expiresAt + 1U));
+    assert(!controller.handleCommand(modeCommand(255), expiresAt + 2U, expiresAt + 2U));
+    assert(controller.readManualYaw(expiresAt + 2U));
+    controller.enterSafe(expiresAt + 3U);
+    assert(!controller.readManualYaw(expiresAt + 3U));
+    assert(!controller.handleCommand(yawCommand(100), expiresAt + 4U, expiresAt + 4U));
+    assert(controller.handleCommand(modeCommand(1), expiresAt + 5U, expiresAt + 5U));
+    assert(!controller.handleCommand(yawCommand(100), expiresAt + 6U, expiresAt + 6U));
 }
 void checkIndependentLifetimesAndTransitions() {
     Controller controller;
+    constexpr auto timeout = Controller::commandTimeoutMs;
     assert(controller.handleCommand(modeCommand(2), 0, 0));
     assert(controller.handleCommand(panelCommand, 1, 1));
     assert(controller.handleCommand(yawCommand(100), 250, 250));
-    assert(!controller.readManualSetpoints(501));
-    assert(controller.readManualYaw(501));
-    assert(controller.handleCommand(panelCommand, 600, 600));
-    assert(!controller.readManualYaw(750));
-    assert(controller.readManualSetpoints(750));
-    assert(controller.handleCommand(yawCommand(100), 751, 751));
-    assert(controller.handleCommand(modeCommand(1), 752, 752));
-    assert(!controller.readManualYaw(752));
-    assert(controller.handleCommand(modeCommand(2), 753, 753));
-    assert(!controller.readManualYaw(754));
-    assert(!controller.handleCommand(yawCommand(100), 751, 754));
+    assert(!controller.readManualSetpoints(1U + timeout));
+    assert(controller.readManualYaw(1U + timeout));
+    assert(controller.handleCommand(panelCommand, 100U + timeout, 100U + timeout));
+    assert(!controller.readManualYaw(250U + timeout));
+    assert(controller.readManualSetpoints(250U + timeout));
+    assert(controller.handleCommand(yawCommand(100), 251U + timeout, 251U + timeout));
+    assert(controller.handleCommand(modeCommand(1), 252U + timeout, 252U + timeout));
+    assert(!controller.readManualYaw(252U + timeout));
+    assert(controller.handleCommand(modeCommand(2), 253U + timeout, 253U + timeout));
+    assert(!controller.readManualYaw(254U + timeout));
+    assert(!controller.handleCommand(yawCommand(100), 251U + timeout, 254U + timeout));
 }
 void checkWrapAndWire() {
     Controller controller;

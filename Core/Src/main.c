@@ -111,9 +111,6 @@ int main(void)
   MX_ADC1_Init();
   MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
-#ifdef CUBESAT_ROLE_GROUND_STATION
-  MX_USART1_UART_Init();
-#endif
 
   /* USER CODE END 2 */
 

@@ -40,7 +40,7 @@
 /** @name Debug Hex-Dump Configuration
  * @{ */
 /** @brief Set to 1 to log received UDP/UART packets as hex dumps, or 0 to disable. */
-#define ENABLE_RX_HEXDUMP  0
+#define ENABLE_RX_HEXDUMP  1
 #define HEXDUMP_MAX_BYTES  64               /**< Maximum number of bytes printed per hex dump. */
 /** @} */
 

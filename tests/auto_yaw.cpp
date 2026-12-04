@@ -19,7 +19,7 @@ int main() {
     assert(step(0, 0).state == AutoYawState::Inhibited);
     sample.estimate.coarseDirection = light::Direction::Left;
     const auto left = step(4, UINT32_MAX - 2);
-    assert(left.request && left.request->dutyPermille == -150);
+    assert(left.request && left.request->dutyPermille == -850);
     assert(left.request->issuedAtMs == UINT32_MAX - 2 && left.request->validForMs == 60);
     assert(step(5, 6).state == AutoYawState::Inhibited);
     assert(!step(204, 204).request);
@@ -34,61 +34,61 @@ int main() {
     sample.estimate.horizontalPermille = 80;
     assert(step(2, 2).state == AutoYawState::Aligned);
     sample.estimate.horizontalPermille = 81;
-    assert(step(3, 3).request->dutyPermille == 100);
-    assert(step(193, 193).request->validForMs == 10);
-    assert(!step(203, 203).request);
+    assert(step(3, 3).request->dutyPermille == 750);
+    assert(step(293, 293).request->validForMs == 10);
+    assert(!step(303, 303).request);
 
     reset();
     sample.estimate.coarseDirection = light::Direction::Rear;
-    for (std::uint32_t now = 0; now < 2000; now += 400) {
-        assert(step(now, now).request->dutyPermille == 150);
-        assert(!step(now + 200, now + 200).request);
+    for (std::uint32_t now = 0; now < 2500; now += 500) {
+        assert(step(now, now).request->dutyPermille == 850);
+        assert(!step(now + 300, now + 300).request);
     }
-    assert(step(2000, 2000).state == AutoYawState::BudgetExhausted);
+    assert(step(2500, 2500).state == AutoYawState::BudgetExhausted);
     sample.estimate.coarseDirection = light::Direction::Front;
     sample.estimate.horizontalPermille = 0;
-    assert(step(2400, 2400).state == AutoYawState::BudgetExhausted);
+    assert(step(2900, 2900).state == AutoYawState::BudgetExhausted);
     reset();
     sample.estimate.coarseDirection = light::Direction::Rear;
-    assert(step(2401, 2401).request);
+    assert(step(2901, 2901).request);
 
     // Use four bursts, then align long enough to qualify for a new attempt.
     reset();
-    for (std::uint32_t now = 0; now < 1600; now += 400) {
+    for (std::uint32_t now = 0; now < 2000; now += 500) {
         assert(step(now, now).request);
-        assert(!step(now + 200, now + 200).request);
+        assert(!step(now + 300, now + 300).request);
     }
     sample.estimate.coarseDirection = light::Direction::Front;
-    for (std::uint32_t now = 1600; now <= 1900; now += 20)
+    for (std::uint32_t now = 2000; now <= 2300; now += 20)
         assert(step(now, now).state == AutoYawState::Aligned);
 
     // Brief displacement and a missing frame cannot qualify reacquisition.
     sample.estimate.horizontalPermille = 120;
-    for (std::uint32_t now = 1920; now <= 2080; now += 20)
+    for (std::uint32_t now = 2320; now <= 2480; now += 20)
         assert(!step(now, now).request);
-    assert(control.step(nullptr, 2100, driveStarted).state == AutoYawState::Inhibited);
+    assert(control.step(nullptr, 2500, driveStarted).state == AutoYawState::Inhibited);
     driveStarted.reset();
-    for (std::uint32_t now = 2120; now < 2320; now += 20)
+    for (std::uint32_t now = 2520; now < 2720; now += 20)
         assert(!step(now, now).request);
-    assert(step(2320, 2320).request->dutyPermille == 100);
-    assert(!step(2520, 2520).request);
-    assert(step(2720, 2720).request); // A second burst proves the budget was renewed.
+    assert(step(2720, 2720).request->dutyPermille == 750);
+    assert(!step(3020, 3020).request);
+    assert(step(3220, 3220).request); // A second burst proves the budget was renewed.
     sample.estimate.horizontalPermille = 0;
-    const auto realigned = step(2740, 2740);
+    const auto realigned = step(3240, 3240);
     assert(realigned.state == AutoYawState::Aligned && !realigned.request);
 
     // A momentary alignment at the end of the fifth burst cannot refill it.
     reset();
     sample.estimate.coarseDirection = light::Direction::Left;
-    for (std::uint32_t now = 0; now < 1600; now += 400) {
+    for (std::uint32_t now = 0; now < 2000; now += 500) {
         assert(step(now, now).request);
-        assert(!step(now + 200, now + 200).request);
+        assert(!step(now + 300, now + 300).request);
     }
-    assert(step(1600, 1600).request);
+    assert(step(2000, 2000).request);
     sample.estimate.coarseDirection = light::Direction::Front;
-    assert(step(1620, 1620).state == AutoYawState::Aligned);
+    assert(step(2020, 2020).state == AutoYawState::Aligned);
     sample.estimate.horizontalPermille = 120;
-    assert(step(1640, 1640).state == AutoYawState::BudgetExhausted);
+    assert(step(2040, 2040).state == AutoYawState::BudgetExhausted);
 
     // No PWM acknowledgement means the wait can expire without spending a burst.
     reset();

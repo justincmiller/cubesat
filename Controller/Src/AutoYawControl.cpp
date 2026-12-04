@@ -3,13 +3,13 @@
 #include <cstdlib>
 
 namespace {
-// Provisional bench parameters. Verify that positive duty yaws the body right.
+// Bench-tuned parameters (motor breakaway ~700 permille). Verify that positive duty yaws the body right.
 constexpr int rightDutySign = 1;
-constexpr int coarseDutyPermille = 150;
-constexpr int fineDutyPermille = 100;
+constexpr int coarseDutyPermille = 850;
+constexpr int fineDutyPermille = 750;
 constexpr int enterDeadbandPermille = 50;
 constexpr int exitDeadbandPermille = 80;
-constexpr std::uint32_t burstMs = 200;
+constexpr std::uint32_t burstMs = 300;
 constexpr std::uint32_t powerWaitMs = 500;
 constexpr std::uint32_t restMs = 200;
 constexpr unsigned burstLimit = 5;

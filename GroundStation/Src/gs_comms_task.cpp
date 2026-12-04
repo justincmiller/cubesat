@@ -40,8 +40,8 @@ constexpr TickType_t rxWaitTicks          = pdMS_TO_TICKS(10U);
 constexpr TickType_t txTimeoutTicks       = pdMS_TO_TICKS(50U);
 constexpr std::uint32_t frameTimeoutTicks = pdMS_TO_TICKS(25U);
 
-// gsCommsTask is the sole transmitter on gLink, so no internal TX mutex is needed.
-cubeSatLink::UartLink gLink{huart1, /*useTxMutex=*/false};
+// gsCommsTask is the sole transmitter on gLink (USART6), so no internal TX mutex is needed.
+cubeSatLink::UartLink gLink{huart6, /*useTxMutex=*/false};
 
 bool gInitialized = false;
 TaskHandle_t gCommsTaskHandle = nullptr;
@@ -157,7 +157,7 @@ void drainOutgoingCommands() {
             cubeSatLink::encodeStruct(cubeSatLink::MsgType::Command, pingCmd, frame);
         if (len > 0U) {
             frame[len - 1U] ^= std::byte{0xFFU};
-            (void)HAL_UART_Transmit(&huart1, reinterpret_cast<const std::uint8_t*>(frame.data()),
+            (void)HAL_UART_Transmit(&huart6, reinterpret_cast<const std::uint8_t*>(frame.data()),
                                     static_cast<std::uint16_t>(len), txTimeoutTicks);
         }
     }

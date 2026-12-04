@@ -125,18 +125,18 @@ void checkLengthAndEditing() {
 }
 void checkYawConsole() {
     startConsole();
-    deliver("mode 2\r\nyaw 100\r\nyaw -250\r\nyaw 0\r\n");
+    deliver("mode 2\r\nyaw 700\r\nyaw -1000\r\nyaw 0\r\n");
     drainAll();
     checkCommands({CmdId::SetMode, CmdId::ManualYaw, CmdId::ManualYaw, CmdId::ManualYaw});
-    assert(commands[1].arg0 == 0 && commands[1].arg1 == 100);
-    assert(commands[2].arg1 == -250 && commands[3].arg1 == 0);
+    assert(commands[1].arg0 == 0 && commands[1].arg1 == 700);
+    assert(commands[2].arg1 == -1000 && commands[3].arg1 == 0);
     commands.clear();
-    deliver("yaw 251\nyaw -251\nyaw nope\nyaw 1 2\nyaw\nyaw 99999999999999999999999999\n");
+    deliver("yaw 1001\nyaw -1001\nyaw nope\nyaw 1 2\nyaw\nyaw 99999999999999999999999999\n");
     drainAll();
     assert(commands.empty());
-    deliver("yaw 250\n"); drainAll();
+    deliver("yaw 1000\n"); drainAll();
     checkCommands({CmdId::ManualYaw});
-    assert(commands[0].arg1 == 250);
+    assert(commands[0].arg1 == 1000);
 }
 void checkPanelConsole() {
     startConsole();
@@ -190,6 +190,63 @@ void checkSupervisorConsole() {
     drainAll();
     assert(badCrcSends == 1U);
 }
+void checkCommandHistory() {
+    startConsole();
+    // Up/Down on empty history should do nothing.
+    deliver("\x1b[A\x1b[B\x1bOA\x1bOB\r\n");
+    drainAll();
+    assert(commands.empty());
+
+    deliver("ping\r\nmode 2\r\nyaw 700\r\n");
+    drainAll();
+    checkCommands({CmdId::Ping, CmdId::SetMode, CmdId::ManualYaw});
+    commands.clear();
+
+    // ANSI CSI Up recalls most recent command and avoids duplicating consecutive repeats.
+    deliver("\x1b[A\r\n");
+    drainAll();
+    checkCommands({CmdId::ManualYaw});
+    assert(commands[0].arg1 == 700);
+    commands.clear();
+
+    // VT102 SS3 Up twice -> yaw 700 -> mode 2, then CSI Up clamps at oldest (ping).
+    deliver("sta\x1bOA\x1bOA\x1b[A\x1b[A\r\n");
+    drainAll();
+    checkCommands({CmdId::Ping});
+    commands.clear();
+
+    // Draft restore via Down arrow.
+    deliver("sta\x1b[A\x1b[Btus\r\n");
+    drainAll();
+    checkCommands({CmdId::GetStatus});
+    commands.clear();
+
+    // Editing a recalled command works and unhandled escape sequences are ignored cleanly.
+    deliver("\x1b[A\x1b[A\x1b[A\x1b[C\x1b[D\x1b[3~\x7f\x7f\x7f" "800\r\n");
+    drainAll();
+    checkCommands({CmdId::ManualYaw});
+    assert(commands[0].arg1 == 800);
+    commands.clear();
+
+    // Ring-buffer wraparound: push > cmdHistoryCapacity distinct commands.
+    for (int i = 1; i <= 10; ++i) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "yaw %d\r\n", i * 10);
+        deliver(buf);
+    }
+    drainAll();
+    assert(commands.size() == 10U);
+    commands.clear();
+
+    // Navigate back cmdHistoryCapacity (8) steps -> should clamp at yaw 30 (oldest retained).
+    for (std::size_t i = 0; i < cmdHistoryCapacity + 2U; ++i) {
+        deliver("\x1b[A");
+    }
+    deliver("\r\n");
+    drainAll();
+    checkCommands({CmdId::ManualYaw});
+    assert(commands[0].arg1 == 30);
+}
 } // namespace
 
 namespace gsCommsTask {
@@ -224,6 +281,7 @@ int main() {
     checkYawConsole();
     checkPanelConsole();
     checkSupervisorConsole();
+    checkCommandHistory();
     std::puts("GroundStation console host tests passed: paste during telemetry, CRLF, RX queue overflow, UART recovery, overlength rejection, and backspace.");
 }
 
