@@ -10,6 +10,7 @@ cases = {
     "manual_yaw": "-IController/Inc -Icommunications/Inc tests/manual_yaw.cpp Controller/Src/Controller.cpp communications/Src/CubeSatLink.cpp",
     "power_budget": "-IController/Inc -Icommunications/Inc tests/power_budget.cpp Controller/Src/PowerBudget.cpp Controller/Src/Controller.cpp",
     "light_processor": "-IController/Inc tests/light_processor.cpp Controller/Src/LightProcessor.cpp",
+    "auto_yaw": "-IController/Inc tests/auto_yaw.cpp Controller/Src/AutoYawControl.cpp",
     "imu_math": "-IController/Inc tests/imu_math.cpp Controller/Src/ImuMath.cpp",
     "wheel_control": "-IController/Inc tests/wheel_control.cpp Controller/Src/WheelControl.cpp",
     "wheel_task": "-Itests/wheel_stubs -IController/Inc -Icommunications/Inc tests/wheel_task.cpp Controller/Src/WheelControl.cpp Controller/Src/PowerBudget.cpp Controller/Src/power_guard.cpp Controller/Src/Controller.cpp",
@@ -17,9 +18,10 @@ cases = {
     "panel_control": "-IController/Inc -Icommunications/Inc tests/panel_control.cpp Controller/Src/PanelControl.cpp Controller/Src/Controller.cpp communications/Src/CubeSatLink.cpp",
     "panel_task": "-Itests/wheel_stubs -IController/Inc -Icommunications/Inc tests/panel_task.cpp Controller/Src/PanelControl.cpp Controller/Src/PowerBudget.cpp Controller/Src/power_guard.cpp Controller/Src/Controller.cpp",
     "panel_driver": "-Itests/panel_driver_stubs -IController/Inc -ICore/Inc tests/panel_driver.cpp Controller/Src/PanelDriver.cpp Controller/Src/PanelControl.cpp",
-    "actuator_supervisor": "-Itests/actuator_stubs -IController/Inc -Icommunications/Inc tests/actuator_supervisor.cpp Controller/Src/Actuators.cpp Controller/Src/ActuatorConfig.cpp Controller/Src/Controller.cpp Controller/Src/wheel_task.cpp Controller/Src/WheelControl.cpp Controller/Src/panel_task.cpp Controller/Src/PanelControl.cpp Controller/Src/power_guard.cpp Controller/Src/PowerBudget.cpp communications/Src/ActuatorDiagnostics.cpp",
-    "controller_replies": "-Itests/actuator_stubs -IController/Inc -Icommunications/Inc tests/controller_replies.cpp communications/Src/ActuatorDiagnostics.cpp",
-    "ground_station_replies": "-Itests/actuator_stubs -IGroundStation/Inc -Icommunications/Inc tests/ground_station_replies.cpp communications/Src/ActuatorDiagnostics.cpp communications/Src/CubeSatLink.cpp",
+    "actuator_supervisor": "-Itests/actuator_stubs -IController/Inc -Icommunications/Inc tests/actuator_supervisor.cpp Controller/Src/Actuators.cpp Controller/Src/AutoYawControl.cpp Controller/Src/AutoPanelControl.cpp Controller/Src/ActuatorConfig.cpp Controller/Src/Controller.cpp Controller/Src/wheel_task.cpp Controller/Src/WheelControl.cpp Controller/Src/panel_task.cpp Controller/Src/PanelControl.cpp Controller/Src/power_guard.cpp Controller/Src/PowerBudget.cpp communications/Src/ActuatorDiagnostics.cpp",
+    "controller_replies": "-Itests/actuator_stubs -IController/Inc -Icommunications/Inc tests/controller_replies.cpp communications/Src/ActuatorDiagnostics.cpp communications/Src/Telemetry.cpp",
+    "uart_arrival": "-Itests/uart_stubs -Icommunications/Inc -Itests/actuator_stubs tests/uart_arrival.cpp communications/Src/CubeSatLink_uart.cpp communications/Src/CubeSatLink.cpp",
+    "ground_station_replies": "-Itests/actuator_stubs -IGroundStation/Inc -Icommunications/Inc tests/ground_station_replies.cpp communications/Src/ActuatorDiagnostics.cpp communications/Src/Telemetry.cpp communications/Src/CubeSatLink.cpp",
     "ground_station_console": "-Itests/console_stubs -IGroundStation/Inc -Icommunications/Inc tests/ground_station_console.cpp",
 }
 

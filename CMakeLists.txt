@@ -56,6 +56,7 @@ message(STATUS "CubeSat build role: ${CUBESAT_ROLE}")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     communications/Src/CubeSatLink.cpp
     communications/Src/ActuatorDiagnostics.cpp
+    communications/Src/Telemetry.cpp
     communications/Src/CubeSatLink_uart.cpp
 )
 
@@ -78,6 +79,8 @@ else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Controller/Src/PanelControl.cpp
         Controller/Src/Actuators.cpp
+        Controller/Src/AutoYawControl.cpp
+        Controller/Src/AutoPanelControl.cpp
         Controller/Src/ActuatorConfig.cpp
         Controller/Src/PanelDriver.cpp
         Controller/Src/panel_task.cpp

@@ -17,7 +17,7 @@ public:
         std::memcpy(packet.payload.data(), &payload, sizeof(T)); testSent.push_back(packet); return !testSendFails;
     }
     std::optional<DecodedPacket> waitRx(TickType_t, std::uint32_t) { return std::nullopt; }
-    std::optional<DecodedPacket> pollRx(std::uint32_t, std::uint32_t) { return std::nullopt; }
+    std::optional<DecodedPacket> pollRx(std::uint32_t) { return std::nullopt; }
     unsigned rxErrorCount() const { return 0; }
     void onRxIsr(UART_HandleTypeDef*) {}
     void onErrorIsr(UART_HandleTypeDef*) {}

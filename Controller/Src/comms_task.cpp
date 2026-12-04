@@ -5,6 +5,7 @@
 #include "comms_task.h"
 
 #include "CubeSatLink.h"
+#include "Telemetry.hpp"
 #include "CubeSatLink_uart.h"
 #include "FreeRTOS.h"
 #include "cmsis_os2.h"
@@ -161,8 +162,7 @@ void waitAndDrainIncoming(TickType_t waitTicks) {
 
     // Drain additional already-buffered packets, bounded so RX floods cannot starve TX.
     for (std::size_t i = 1U; i < maxPacketsPerCycle; ++i) {
-        const auto nowTicks = static_cast<std::uint32_t>(xTaskGetTickCount());
-        pkt = gLink.pollRx(nowTicks, frameTimeoutTicks);
+        pkt = gLink.pollRx(frameTimeoutTicks);
         if (!pkt.has_value()) {
             break;
         }
@@ -204,7 +204,7 @@ TickType_t serviceTelemetry(TickType_t& lastTxTicks, std::optional<std::uint8_t>
         // Keep the schedule across ordinary jitter and restart it on mode changes or long stalls.
         lastTxTicks = (modeChanged || elapsed >= 2U * period) ? now : lastTxTicks + period;
         lastMode = snapshot.mode;
-        if (sendTracked(cubeSatLink::MsgType::Telemetry, snapshot)) {
+        if (sendTracked(cubeSatLink::MsgType::Telemetry, cubeSatLink::encodeTelemetry(snapshot))) {
             gStats.txOk.fetch_add(1U, std::memory_order_relaxed);
         } else {
             gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);

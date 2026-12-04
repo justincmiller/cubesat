@@ -107,6 +107,127 @@ void powerFaultAndRefusals() {
     power::init(invalidBudget);
     assert(!send(held, CmdId::ClearFaults, 241)); // configuration faults require a configuration fix
 }
+void automaticYaw() {
+    reset();
+    Controller controller;
+    actuators::Supervisor supervisor(controller);
+    assert(send(supervisor, CmdId::SetMode, 10, 1));
+    light::Sample sample{};
+    sample.estimate.valid = true;
+    sample.estimate.coarseDirection = light::Direction::Right;
+    const auto stepAuto = [&](std::uint32_t now, std::uint32_t captured) {
+        testNowMs = now;
+        sample.capturedAtMs = captured;
+        supervisor.poll(now, &sample);
+        runTask("wheel");
+        return actuators::getStatus().autoYawState;
+    };
+    assert(stepAuto(20, 10) == AutoYawState::Inhibited && !wheelOutput);
+    assert(stepAuto(40, 30) == AutoYawState::Acquiring && wheelOutput > 0);
+    assert(!send(supervisor, CmdId::ManualYaw, 41, 0, -100));
+    assert(stepAuto(89, 30) == AutoYawState::Acquiring && wheelOutput > 0);
+    testNowMs = 90;
+    runTask("wheel");
+    assert(!wheelOutput); // The original frame expires even without another supervisor poll.
+    assert(stepAuto(90, 30) == AutoYawState::Inhibited && !wheelOutput);
+    assert(stepAuto(290, 285) == AutoYawState::Acquiring && wheelOutput > 0);
+    assert(send(supervisor, CmdId::StopMotion, 291));
+    assert(stepAuto(310, 305) == AutoYawState::Inhibited && !wheelOutput);
+    assert(send(supervisor, CmdId::SetMode, 320, 1));
+    assert(stepAuto(330, 315) == AutoYawState::Inhibited && !wheelOutput);
+    assert(stepAuto(400, 395) == AutoYawState::Acquiring && wheelOutput > 0);
+    sample.estimate.coarseDirection = light::Direction::Front;
+    sample.estimate.frontUsable = true;
+    assert(stepAuto(420, 415) == AutoYawState::Aligned && !wheelOutput);
+    const auto diagnostics = actuators::diagnostics(actuators::getStatus());
+    assert((diagnostics.wheelFlags >> cubeSatLink::autoYawStateShift) ==
+           static_cast<unsigned>(AutoYawState::Aligned));
+    assert(send(supervisor, CmdId::SetMode, 421, 3));
+    assert(stepAuto(440, 435) == AutoYawState::Inactive && !wheelOutput);
+}
+void automaticPanels() {
+    reset();
+    Controller controller;
+    auto config = actuators::calibratedAutoPanelConfig(actuators::calibratedConfig().panels);
+    config.mountingOffsetsCdeg[1] = -100;
+    actuators::Supervisor supervisor(controller, config);
+    assert(send(supervisor, CmdId::SetMode, 10, 1));
+    light::Sample sample{};
+    sample.estimate.valid = true;
+    sample.estimate.frontUsable = true;
+    sample.estimate.coarseDirection = light::Direction::Front;
+    sample.estimate.verticalPermille = 600;
+    const auto stepPanels = [&](std::uint32_t now, std::uint32_t captured) {
+        testNowMs = now;
+        sample.capturedAtMs = captured;
+        supervisor.poll(now, &sample);
+        runTask("panels");
+    };
+    stepPanels(20, 10);
+    assert(!panelOutput[0] && !panelOutput[1]); // Frame must postdate arming.
+    stepPanels(40, 35);
+    assert(!wheelOutput && (panelOutput[0] != panelOutput[1]));
+    const unsigned first = panelOutput[0] ? 0 : 1;
+    const unsigned waiting = 1 - first;
+    assert(panelAngle[first] == (first == 0 ? 1500 : 1400));
+    // Drain settling and the power gap without another supervisor poll.
+    testNowMs = 240;
+    runTask("panels");
+    testNowMs = 340;
+    runTask("panels");
+    assert(!panelOutput[waiting] && panels::getStatus(static_cast<panels::Panel>(waiting)).commandExpired);
+    stepPanels(360, 355);
+    assert(panelAngle[waiting] == (waiting == 0 ? 1500 : 1400) && panelOutput[waiting]);
+    sample.estimate.verticalPermille = -600;
+    stepPanels(380, 375);
+    const auto held = panelAngle;
+    assert(send(supervisor, CmdId::StopMotion, 381));
+    stepPanels(400, 395);
+    assert(panelAngle == held && panelOutput[0] && panelOutput[1]);
+    assert(send(supervisor, CmdId::SetMode, 410, 1));
+    stepPanels(420, 415);
+    assert(panels::getStatus(panels::Panel::Left).targetAngleCdeg == -1500);
+    assert(panels::getStatus(panels::Panel::Right).targetAngleCdeg == -1600);
+    sample.estimate.horizontalPermille = 100;
+    const auto beforeYaw = panelAngle;
+    stepPanels(440, 435);
+    assert(panelAngle == beforeYaw);
+}
+void yawWaitsForPanel() {
+    reset();
+    Controller controller;
+    actuators::Supervisor supervisor(controller);
+    assert(send(supervisor, CmdId::SetMode, 1, 1));
+    light::Sample sample{};
+    sample.estimate.valid = true;
+    sample.estimate.frontUsable = true;
+    sample.estimate.coarseDirection = light::Direction::Front;
+    const auto step = [&](std::uint32_t now) {
+        testNowMs = now;
+        sample.capturedAtMs = now - 1;
+        supervisor.poll(now, &sample);
+        runTask("wheel");
+        runTask("panels");
+    };
+    step(20);
+    assert(panelOutput[0] != panelOutput[1]);
+
+    // The lamp moves while the first panel owns its settling reservation.
+    sample.estimate.horizontalPermille = 120;
+    for (std::uint32_t now = 40; now < 320; now += 20) {
+        step(now);
+        const auto status = wheel::getStatus();
+        assert(!wheelOutput && status.waitingForPower && !status.driveStartedAtMs);
+    }
+    step(320);
+    assert(wheelOutput && wheel::getStatus().driveStartedAtMs == 320);
+    for (std::uint32_t now = 340; now < 520; now += 20) {
+        step(now);
+        assert(wheelOutput && wheel::getStatus().driveStartedAtMs == 320);
+    }
+    step(520);
+    assert(!wheelOutput);
+}
 void wrap() {
     reset(); Controller controller; actuators::Supervisor supervisor(controller);
     assert(send(supervisor, CmdId::SetMode, UINT32_MAX - 20, 2));
@@ -117,4 +238,11 @@ void wrap() {
     assert(send(supervisor, CmdId::ManualYaw, 1, 0, 100)); cycle(supervisor, 100); assert(wheelOutput);
 }
 }
-int main() { stopAndRecovery(); powerFaultAndRefusals(); wrap(); }
+int main() {
+    automaticYaw();
+    automaticPanels();
+    yawWaitsForPanel();
+    stopAndRecovery();
+    powerFaultAndRefusals();
+    wrap();
+}

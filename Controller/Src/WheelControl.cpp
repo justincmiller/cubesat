@@ -14,6 +14,7 @@ bool WheelControl::setPermission(bool enabled, std::uint32_t generation) noexcep
     if (mEnabled == enabled && mStatus.modeGeneration == generation) return false;
     mEnabled = enabled;
     mStatus.modeGeneration = generation;
+    mStatus.driveStartedAtMs.reset();
     discard();
     return true;
 }
@@ -39,7 +40,9 @@ bool WheelControl::submit(const Request& request, std::uint32_t now) noexcept {
 }
 std::int16_t WheelControl::advance(std::uint32_t now) noexcept {
     if (!mEnabled || !mStatus.hardwareReady || mStatus.fault != Fault::None || !mRequest) return 0;
-    if (now - mRequest->issuedAtMs >= mRequest->validForMs) {
+    if (now - mRequest->issuedAtMs >= mRequest->validForMs ||
+        (mRequest->maximumDriveMs && mStatus.driveStartedAtMs &&
+         now - *mStatus.driveStartedAtMs >= mRequest->maximumDriveMs)) {
         discard(); mStatus.commandExpired = true; return 0;
     }
     int target = mRequest->targetDutyPermille;
@@ -55,7 +58,10 @@ std::int16_t WheelControl::advance(std::uint32_t now) noexcept {
 }
 void WheelControl::applied(std::int16_t duty, std::uint32_t now) noexcept {
     if (duty == 0 && mStatus.appliedDutyPermille != 0) mZeroSince = now;
-    if (duty != 0) mLastSign = duty > 0 ? 1 : -1;
+    if (duty != 0) {
+        mLastSign = duty > 0 ? 1 : -1;
+        if (!mStatus.driveStartedAtMs) mStatus.driveStartedAtMs = now;
+    }
     mStatus.appliedDutyPermille = duty;
     mStatus.state = mStatus.fault != Fault::None ? State::Fault :
         (!mEnabled || !mStatus.hardwareReady ? State::Disabled : (duty == 0 ? State::Ready : State::Driving));

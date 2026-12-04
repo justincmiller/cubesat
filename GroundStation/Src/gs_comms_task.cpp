@@ -5,6 +5,7 @@
 #include "gs_comms_task.h"
 
 #include "CubeSatLink.h"
+#include "Telemetry.hpp"
 #include "CubeSatLink_uart.h"
 #include "FreeRTOS.h"
 #include "cmsis_os2.h"
@@ -24,7 +25,7 @@ static_assert(
 );
 static_assert(
     std::is_trivially_copyable_v<cubeSatLink::TelemetryPayload>,
-    "TelemetryPayload must be trivially copyable for wire deserialization"
+    "TelemetryPayload must be trivially copyable for queue storage"
 );
 
 constexpr std::size_t commsStackWords     = 512U;
@@ -89,16 +90,16 @@ void handleDecodedPacket(const cubeSatLink::DecodedPacket& pkt) {
         if (xQueueSend(resultQueue, &result, 0) != pdTRUE) gStats.rxDropped.fetch_add(1U, std::memory_order_relaxed);
         return;
     }
-    if (pkt.type == cubeSatLink::MsgType::Telemetry &&
-        pkt.len == sizeof(cubeSatLink::TelemetryPayload)) {
-        cubeSatLink::TelemetryPayload telem{};
-        std::memcpy(&telem, pkt.payload.data(), sizeof(telem));
-        if (xQueueSend(gRxTelemQueue, &telem, 0U) == pdTRUE) {
-            gStats.rxTelem.fetch_add(1U, std::memory_order_relaxed);
-        } else {
-            gStats.rxDropped.fetch_add(1U, std::memory_order_relaxed);
+    if (pkt.type == cubeSatLink::MsgType::Telemetry) {
+        const auto telemetry = cubeSatLink::decodeTelemetry({pkt.payload.data(), pkt.len});
+        if (telemetry) {
+            if (xQueueSend(gRxTelemQueue, &*telemetry, 0U) == pdTRUE) {
+                gStats.rxTelem.fetch_add(1U, std::memory_order_relaxed);
+            } else {
+                gStats.rxDropped.fetch_add(1U, std::memory_order_relaxed);
+            }
+            return;
         }
-        return;
     }
 
     if (pkt.type == cubeSatLink::MsgType::Ack &&
@@ -125,8 +126,7 @@ void waitAndDrainIncoming(TickType_t waitTicks) {
     handleDecodedPacket(*pkt);
 
     for (std::size_t i = 1U; i < maxPacketsPerCycle; ++i) {
-        const auto nowTicks = static_cast<std::uint32_t>(xTaskGetTickCount());
-        pkt = gLink.pollRx(nowTicks, frameTimeoutTicks);
+        pkt = gLink.pollRx(frameTimeoutTicks);
         if (!pkt.has_value()) {
             break;
         }

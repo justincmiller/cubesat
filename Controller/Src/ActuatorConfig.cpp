@@ -1,6 +1,11 @@
 #include "Actuators.hpp"
 
 namespace actuators {
+AutoPanelConfig calibratedAutoPanelConfig(const panels::Config& panels) noexcept {
+    // PROVISIONAL: +/-15 degrees, +/-2-degree retarget threshold.
+    return {0, 3, 1500, 200, {0, 0}, panels};
+}
+
 Config calibratedConfig() noexcept {
     Config config{};
     // PROVISIONAL: replace with bench measurements and evidence in docs/project.md.

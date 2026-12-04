@@ -177,6 +177,12 @@ void checkSupervisorConsole() {
     assert(consoleTx.find("wheel=Unknown fault=Unknown") != std::string::npos);
     assert(consoleTx.find("reserved estimate=1234 mA (not measured)") != std::string::npos);
     assert(consoleTx.find("cmd=0x15 accepted") != std::string::npos);
+    consoleTx.clear();
+    nextStatus.emplace();
+    nextStatus->mode = 1;
+    nextStatus->wheelFlags = (1U << cubeSatLink::autoYawStateShift) | cubeSatLink::autoYawBudgetExhaustedFlag;
+    drainLinkRx(gConsoleState);
+    assert(consoleTx.find("Auto yaw: budget exhausted") != std::string::npos);
 }
 } // namespace
 

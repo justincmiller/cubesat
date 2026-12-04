@@ -1,5 +1,6 @@
 #include "../GroundStation/Src/gs_comms_task.cpp"
 #include <cassert>
+#include "telemetry_fixture.hpp"
 
 int main() {
     GsCommsTask_Init();
@@ -35,4 +36,25 @@ int main() {
     result.payload[1] = std::byte{0};
     for (unsigned i = 0; i < 9; ++i) handleDecodedPacket(result);
     assert(gsCommsTask::getStats().rxDropped == 1);
+
+    auto legacyBytes = telemetryBytes;
+    legacyBytes[1] = 0xa5;
+    const auto telemetryLength = cubeSatLink::encodeStruct(cubeSatLink::MsgType::Telemetry, legacyBytes, frame);
+    parser.reset();
+    for (unsigned i = 0; i < telemetryLength; ++i) decoded = parser.feed(frame[i], i, 25);
+    assert(decoded);
+    handleDecodedPacket(*decoded);
+    const auto telemetry = gsCommsTask::receiveTelemetry(0);
+    assert(telemetry && telemetry->mode == telemetryExample.mode);
+    assert(telemetry->pitchCdeg == telemetryExample.pitchCdeg);
+    assert(telemetry->rollCdeg == telemetryExample.rollCdeg);
+    assert(telemetry->yawCdeg == telemetryExample.yawCdeg);
+    for (std::size_t i = 0; i < cubeSatLink::numLDR; ++i)
+        assert(telemetry->ldrFront[i] == telemetryExample.ldrFront[i]);
+
+    decoded->len = 18; // Older four-channel telemetry is a different wire layout.
+    handleDecodedPacket(*decoded);
+    decoded->len = cubeSatLink::telemetryWireLength + 1;
+    handleDecodedPacket(*decoded);
+    assert(!gsCommsTask::receiveTelemetry(0));
 }

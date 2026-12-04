@@ -15,11 +15,14 @@ inline int xQueueSend(QueueHandle_t q, const void* item, TickType_t timeout) {
     std::memcpy(q->storage + ((q->head + q->count) % q->capacity) * q->size, item, q->size); ++q->count;
     return pdPASS;
 }
+inline int xQueueSendFromISR(QueueHandle_t q, const void* item, BaseType_t*) {
+    return xQueueSend(q, item, 0);
+}
 inline int xQueueOverwrite(QueueHandle_t q, const void* item) {
     assert(q->capacity == 1); std::memcpy(q->storage, item, q->size); q->head = 0; q->count = 1; return pdPASS;
 }
 inline int xQueueReceive(QueueHandle_t q, void* item, TickType_t timeout) {
-    assert(timeout == 0);
+    (void)timeout; // Test queues return immediately when empty.
     if (!q->count) return pdFALSE;
     std::memcpy(item, q->storage + q->head * q->size, q->size); q->head = (q->head + 1) % q->capacity; --q->count;
     return pdPASS;

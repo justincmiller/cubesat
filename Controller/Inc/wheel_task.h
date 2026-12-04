@@ -1,6 +1,7 @@
 #pragma once
 #include "WheelDriver.hpp"
 #include <cstdint>
+#include <optional>
 
 namespace wheel {
 struct Request {
@@ -8,6 +9,7 @@ struct Request {
     std::uint32_t issuedAtMs{}; // HAL clock, not FreeRTOS tick count
     std::uint32_t validForMs{};
     std::uint32_t modeGeneration{};
+    std::uint32_t maximumDriveMs{}; // zero for commands with only a request deadline
 };
 enum class State : std::uint8_t { Disabled, Ready, Driving, Fault };
 enum class Fault : std::uint8_t { None, Emergency, Driver, Power };
@@ -20,6 +22,8 @@ struct Status {
     bool hardwareReady{};
     std::uint32_t modeGeneration{};
     Fault fault{Fault::None};
+    // First nonzero PWM write in the current permission window, retained after expiry.
+    std::optional<std::uint32_t> driveStartedAtMs;
 };
 struct Config {
     WheelDriver::Config driver{};

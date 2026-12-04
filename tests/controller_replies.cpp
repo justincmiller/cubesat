@@ -1,5 +1,6 @@
 #include "../Controller/Src/comms_task.cpp"
 #include <cassert>
+#include "telemetry_fixture.hpp"
 
 int main() {
     CommsTask_Init();
@@ -22,4 +23,14 @@ int main() {
     testSendFails = true; assert(commsTask::publishCommandResult(0x16, true)); serviceReplies();
     assert(commsTask::getStats().txFailed == 2);
     assert(commsTask::getStats().uartTxAttempts == 11);
+
+    testSendFails = false;
+    assert(commsTask::publishTelemetry(telemetryExample));
+    TickType_t lastTx{};
+    std::optional<std::uint8_t> lastMode;
+    (void)serviceTelemetry(lastTx, lastMode);
+    const auto& sent = testSent.back();
+    assert(sent.type == cubeSatLink::MsgType::Telemetry && sent.len == telemetryBytes.size());
+    for (std::size_t i = 0; i < telemetryBytes.size(); ++i)
+        assert(sent.payload[i] == std::byte{telemetryBytes[i]});
 }

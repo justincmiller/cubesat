@@ -29,7 +29,7 @@ namespace {
 
 #ifdef CUBESAT_IMU_ENABLED
 constexpr auto stackWords = 512U;
-constexpr std::uint32_t imuReportDivisor = 5U; // Report every 500 ms.
+constexpr std::uint32_t imuReportDivisor = 25U; // Report every 500 ms.
 constexpr std::uint32_t uartTimeoutMs = 25;
 
 void reportImu(const imu::Sample &sample, bool valid) {
@@ -68,8 +68,9 @@ constexpr auto stackWords = 384U;
 
 constexpr UBaseType_t priority = 24U;
 constexpr UBaseType_t maxCommandsPerCycle = 16U;
-constexpr TickType_t loopPeriod    = pdMS_TO_TICKS(100U);
-constexpr std::uint32_t ledDivisor = 10U; // 10 * 100 ms = 1 s heartbeat blink
+constexpr TickType_t loopPeriod = pdMS_TO_TICKS(20U);
+constexpr std::uint32_t telemetryDivisor = 5U; // 100 ms snapshot
+constexpr std::uint32_t ledDivisor = 50U; // 1 s heartbeat
 
 void runController(void*) {
     Controller controller;
@@ -96,53 +97,62 @@ void runController(void*) {
             }
             if (accepted) HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         }
-        supervisor.poll(HAL_GetTick());
-        if (statusRequested) {
-            (void)commsTask::publishActuatorStatus(cubeSatLink::encodeActuatorStatus(actuators::diagnostics(actuators::getStatus())));
-        }
-        telem.mode = static_cast<std::uint8_t>(controller.getMode());
-#ifdef CUBESAT_IMU_ENABLED
-        imu::Sample imuSample{};
-        const bool imuValid = imu::readLatest(imuSample);
-        imu::EulerAnglesCdeg angles{};
-        if (imuValid && imuSample.hasQuaternion &&
-            imu::quaternionQ30ToEulerCdeg(imuSample.quaternionQ30, angles)) {
-            telem.pitchCdeg = angles.pitchCdeg;
-            telem.rollCdeg = angles.rollCdeg;
-            telem.yawCdeg = angles.yawCdeg;
-        } else {
-            telem.pitchCdeg = 0;
-            telem.rollCdeg = 0;
-            telem.yawCdeg = 0;
-        }
-#else
-        const auto manual = controller.readManualSetpoints(HAL_GetTick());
-        telem.rollCdeg = manual ? manual->rollCdeg : 0;
-        telem.pitchCdeg = manual ? manual->pitchCdeg : 0;
-        telem.yawCdeg = 0; // No measured yaw is available in this build.
-#endif
-
         light::setActive(controller.getMode() == Controller::Mode::Auto ||
                          controller.getMode() == Controller::Mode::Manual);
         light::Sample lightSample{};
-        const bool lightValid = light::readLatest(lightSample);
-        // Existing wire format has no validity field. Zero represents unavailable/dark;
-        // control consumers must use readLatest and frontUsable instead.
-        for (unsigned i = 0; i < cubeSatLink::numLDR; ++i)
-            telem.ldrFront[i] = lightValid ? lightSample.raw.counts[i] : 0;
+        bool lightValid = light::readLatest(lightSample);
+        supervisor.poll(HAL_GetTick(), lightValid ? &lightSample : nullptr);
+        if (controller.getMode() == Controller::Mode::Safe) {
+            light::setActive(false);
+            lightValid = false;
+        }
+        if (statusRequested) {
+            (void)commsTask::publishActuatorStatus(cubeSatLink::encodeActuatorStatus(actuators::diagnostics(actuators::getStatus())));
+        }
+        if ((loopCount % telemetryDivisor) == 0U) {
+            telem.mode = static_cast<std::uint8_t>(controller.getMode());
+#ifdef CUBESAT_IMU_ENABLED
+            imu::Sample imuSample{};
+            const bool imuValid = imu::readLatest(imuSample);
+            imu::EulerAnglesCdeg angles{};
+            if (imuValid && imuSample.hasQuaternion &&
+                imu::quaternionQ30ToEulerCdeg(imuSample.quaternionQ30, angles)) {
+                telem.pitchCdeg = angles.pitchCdeg;
+                telem.rollCdeg = angles.rollCdeg;
+                telem.yawCdeg = angles.yawCdeg;
+            } else {
+                telem.pitchCdeg = 0;
+                telem.rollCdeg = 0;
+                telem.yawCdeg = 0;
+            }
+#else
+            const auto manual = controller.readManualSetpoints(HAL_GetTick());
+            telem.rollCdeg = manual ? manual->rollCdeg : 0;
+            telem.pitchCdeg = manual ? manual->pitchCdeg : 0;
+            telem.yawCdeg = 0; // No measured yaw is available in this build.
+#endif
 
-        (void)commsTask::publishTelemetry(telem);
+            // Existing wire format has no validity field. Zero represents unavailable/dark;
+            // control consumers must use readLatest and frontUsable instead.
+            for (unsigned i = 0; i < cubeSatLink::numLDR; ++i)
+                telem.ldrFront[i] = lightValid ? lightSample.raw.counts[i] : 0;
+
+            (void)commsTask::publishTelemetry(telem);
 
 #ifdef CUBESAT_IMU_ENABLED
-        if ((loopCount % imuReportDivisor) == 0U) {
-            reportImu(imuSample, imuValid);
-        }
+            // Leave synchronous USART2 bench logging out of the Auto control cadence.
+            if (controller.getMode() != Controller::Mode::Auto && (loopCount % imuReportDivisor) == 0U) {
+                reportImu(imuSample, imuValid);
+            }
 #endif
+        }
         ++loopCount;
         if ((loopCount % ledDivisor) == 0U) {
             HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         }
 
+        const auto tick = xTaskGetTickCount();
+        if (tick - nextWake >= loopPeriod) nextWake = tick;
         vTaskDelayUntil(&nextWake, loopPeriod);
     }
 }

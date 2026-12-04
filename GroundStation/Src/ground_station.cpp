@@ -521,6 +521,12 @@ void drainLinkRx(ConsoleState& state) {
                       name(s.powerPolicy, policies), name(s.powerFault, powerFaults),
                       s.powerFlags & 1U, (s.powerFlags >> 1U) & 1U, static_cast<unsigned>(s.activeMask),
                       static_cast<unsigned>(s.revokedMask), static_cast<unsigned long>(s.deniedRequests));
+        if (s.mode == static_cast<std::uint8_t>(cubeSatLink::SatMode::Auto)) {
+            static constexpr const char* autoYawStates[] = {"unavailable", "inhibited", "acquiring", "aligned"};
+            const auto state = (s.wheelFlags >> cubeSatLink::autoYawStateShift) & cubeSatLink::autoYawStateMask;
+            const bool exhausted = (s.wheelFlags & cubeSatLink::autoYawBudgetExhaustedFlag) != 0;
+            consolePrintf("  Auto yaw: %s\r\n", exhausted ? "budget exhausted" : autoYawStates[state]);
+        }
         if (s.powerFlags & 4U) consolePrintf("  reserved estimate=%lu mA (not measured)\r\n", static_cast<unsigned long>(s.reservedMa));
         else consolePrintf("  current estimate unavailable\r\n");
         printPrompt(state);

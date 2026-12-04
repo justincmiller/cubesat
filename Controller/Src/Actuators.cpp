@@ -15,6 +15,10 @@ cubeSatLink::ActuatorDiagnostics diagnostics(const Status& s) noexcept {
     out.wheelFault = static_cast<std::uint8_t>(s.wheel.fault);
     out.wheelFlags = (s.wheel.hardwareReady ? 1U : 0U) | (s.wheel.waitingForPower ? 2U : 0U) |
                      (s.wheel.commandExpired ? 4U : 0U) | (s.wheel.powerDenied ? 8U : 0U);
+    const bool exhausted = s.autoYawState == AutoYawState::BudgetExhausted;
+    const auto wireState = exhausted ? AutoYawState::Inhibited : s.autoYawState;
+    out.wheelFlags |= static_cast<std::uint8_t>(wireState) << cubeSatLink::autoYawStateShift;
+    if (exhausted) out.wheelFlags |= cubeSatLink::autoYawBudgetExhaustedFlag;
     out.wheelDutyPermille = s.wheel.appliedDutyPermille;
     for (unsigned i = 0; i < 2; ++i) {
         const auto& p = s.panels[i]; auto& d = out.panels[i];
@@ -35,7 +39,7 @@ void Supervisor::capture(std::uint32_t now) {
     taskENTER_CRITICAL();
     snapshot = {mController.getMode(), wheel::getStatus(),
                 {panels::getStatus(panels::Panel::Left), panels::getStatus(panels::Panel::Right)},
-                power::getStatus(), now, mModeGeneration};
+                power::getStatus(), now, mModeGeneration, mAutoYawState};
     taskEXIT_CRITICAL();
 }
 void Supervisor::inhibit() {
@@ -46,6 +50,11 @@ void Supervisor::inhibit() {
     panels::setPermission(false, mModeGeneration);
     power::setMotionAllowed(false);
     mForwardedYaw.reset(); mForwardedPanels = {};
+    mAutoYaw.reset();
+    mAutoPanels.reset();
+    mAutoArmed = false;
+    mAutoArmedAtMs.reset();
+    mForwardedAutoFrame.reset();
     taskEXIT_CRITICAL();
 }
 bool Supervisor::apply(Action action, std::uint32_t now) {
@@ -71,7 +80,7 @@ bool Supervisor::apply(Action action, std::uint32_t now) {
     if (action == Action::EmergencyDisable) {
         wheel::emergencyDisable(); panels::emergencyDisable(); mController.enterSafe(now);
     }
-    // Stop retains mode; permissions are restored by poll, with old requests cancelled.
+    // Stop retains mode. Auto requires explicit rearming with SetMode.
     return true;
 }
 bool Supervisor::handleCommand(const cubeSatLink::CommandPayload& command, std::uint32_t issued, std::uint32_t now) {
@@ -101,22 +110,52 @@ bool Supervisor::handleCommand(const cubeSatLink::CommandPayload& command, std::
     const auto oldMode = mController.getMode();
     const bool accepted = mController.handleCommand(command, issued, now);
     if (mController.getMode() != oldMode) inhibit();
+    if (accepted && id == CmdId::SetMode && mController.getMode() == Controller::Mode::Auto &&
+        !mAutoArmed) {
+        mAutoArmed = true;
+        mAutoArmedAtMs = now;
+    }
     return accepted;
 }
-void Supervisor::poll(std::uint32_t now) {
+void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample) {
     power::poll();
     if (power::getStatus().fault != power::Fault::None || wheel::getStatus().fault != wheel::Fault::None ||
         panels::getStatus(panels::Panel::Left).fault != panels::Fault::None ||
         panels::getStatus(panels::Panel::Right).fault != panels::Fault::None) {
         if (mController.getMode() != Controller::Mode::Safe) { inhibit(); mController.enterSafe(now); mCommandBarrier = now; }
     }
-    const bool active = mController.getMode() == Controller::Mode::Manual || mController.getMode() == Controller::Mode::Auto;
+    const bool manual = mController.getMode() == Controller::Mode::Manual;
+    const bool automatic = mController.getMode() == Controller::Mode::Auto;
+    AutoYawDecision autoYaw;
     taskENTER_CRITICAL();
-    power::setMotionAllowed(active);
-    wheel::setPermission(active, mModeGeneration); panels::setPermission(active, mModeGeneration);
+    if (automatic && mAutoArmed) {
+        // During the first freshness window, exclude scans started at or before arming.
+        if (mAutoArmedAtMs && now - *mAutoArmedAtMs >= light::staleMs) mAutoArmedAtMs.reset();
+        if (mAutoArmedAtMs && lightSample &&
+            now - lightSample->capturedAtMs >= now - *mAutoArmedAtMs) lightSample = nullptr;
+        autoYaw = mAutoYaw.step(lightSample, now, wheel::getStatus().driveStartedAtMs);
+    }
+    mAutoYawState = automatic ? autoYaw.state : AutoYawState::Inactive;
+    const auto autoPanels = mAutoYawState == AutoYawState::Aligned
+        ? mAutoPanels.step(lightSample, now) : std::nullopt;
+    power::setMotionAllowed(manual || autoYaw.request.has_value() || autoPanels.has_value());
+    wheel::setPermission(manual || autoYaw.request.has_value(), mModeGeneration);
+    panels::setPermission(manual || autoPanels.has_value(), mModeGeneration);
+    if (!autoYaw.request) mForwardedAutoFrame.reset();
+    else if (mForwardedAutoFrame != autoYaw.request->issuedAtMs) {
+        const auto& request = *autoYaw.request;
+        if (wheel::submit({request.dutyPermille, request.issuedAtMs, request.validForMs,
+                           mModeGeneration, request.maximumDriveMs}))
+            mForwardedAutoFrame = request.issuedAtMs;
+    }
     taskEXIT_CRITICAL();
     for (unsigned i = 0; i < mForwardedPanels.size(); ++i) {
-        auto request = mController.readManualPanel(static_cast<panels::Panel>(i), now);
+        const auto panel = static_cast<panels::Panel>(i);
+        auto request = mController.readManualPanel(panel, now);
+        if (autoPanels) {
+            const auto angle = panel == panels::Panel::Left ? autoPanels->leftAngleCdeg : autoPanels->rightAngleCdeg;
+            request = panels::Request{panel, angle, autoPanels->capturedAtMs, autoPanels->validForMs, mModeGeneration};
+        }
         if (!request) { mForwardedPanels[i].reset(); continue; }
         request->modeGeneration = mModeGeneration;
         if (!mForwardedPanels[i] || mForwardedPanels[i]->issuedAtMs != request->issuedAtMs ||

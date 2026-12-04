@@ -5,7 +5,7 @@
 
 #include "FreeRTOS.h"
 #include "semphr.h"
-#include "stream_buffer.h"
+#include "queue.h"
 #include "usart.h"
 
 #include <array>
@@ -20,14 +20,13 @@ namespace cubeSatLink {
 /**
  * @brief UART transport wrapper for STM32 HAL + FreeRTOS.
  *
- * Receives incoming bytes via HAL UART interrupt into a FreeRTOS StreamBuffer,
+ * Queues incoming bytes with their ISR arrival ticks,
  * feeds a FrameParser state machine on pollRx(), and transmits framed packets
  * with optional mutex protection for concurrent callers.
  */
 class UartLink {
 public:
-    static constexpr std::size_t defaultRxStreamBytes = 256U;
-    static constexpr std::size_t defaultRxTrigger     = 1U;
+    static constexpr std::size_t rxQueueCapacity = 256U;
 
     /**
      * @param huart        HAL UART handle (defaults to USART1 handle `huart1`).
@@ -43,13 +42,10 @@ public:
     UartLink& operator=(UartLink&&) = delete;
 
     /**
-     * @brief Allocates the RX stream buffer, optional TX mutex, and resets the parser.
+     * @brief Initializes the RX queue, optional TX mutex, and parser before receiving.
      * @return true if all required FreeRTOS primitives were created.
      */
-    [[nodiscard]] bool init(
-        std::size_t rxStreamBytes = defaultRxStreamBytes,
-        std::size_t rxTriggerBytes = defaultRxTrigger
-    ) noexcept;
+    [[nodiscard]] bool init() noexcept;
 
     /**
      * @brief Arms a single-byte non-blocking interrupt receive on the UART peripheral.
@@ -59,7 +55,7 @@ public:
 
     /**
      * @brief Call from HAL_UART_RxCpltCallback(huart) to push the received byte
-     *        into the stream buffer and re-arm interrupt reception.
+     *        into the receive queue and re-arm interrupt reception.
      */
     void onRxIsr(UART_HandleTypeDef* huart) noexcept;
 
@@ -94,12 +90,11 @@ public:
     }
 
     /**
-     * @brief Drains queued RX bytes from the stream buffer and advances FrameParser.
+     * @brief Drains queued RX records and advances FrameParser.
      * @return A complete DecodedPacket if a valid CRC frame finishes during this poll.
      */
     [[nodiscard]] std::optional<DecodedPacket> pollRx(
-        std::uint32_t nowTicks,
-        std::uint32_t timeoutTicks
+        std::uint32_t frameTimeoutTicks
     ) noexcept;
 
     /**
@@ -121,7 +116,16 @@ private:
     bool mUseTxMutex{true};
     std::byte mRxByte{};
 
-    StreamBufferHandle_t mRxStream{nullptr};
+    struct RxRecord {
+        std::uint32_t arrivalTick;
+        std::byte byte;
+        bool discontinuity;
+    };
+
+    StaticQueue_t mRxQueueControl{};
+    std::array<std::uint8_t, rxQueueCapacity * sizeof(RxRecord)> mRxStorage{};
+    QueueHandle_t mRxQueue{nullptr};
+    bool mRxDiscontinuity{}; // Written by the UART ISR after initialization.
     SemaphoreHandle_t mTxMutex{nullptr};
     FrameParser mParser{};
     std::atomic<std::uint32_t> mRxErrorCount{0U};

@@ -25,7 +25,7 @@ struct Config {
 struct Request {
     Panel panel{};
     std::int16_t targetAngleCdeg{};
-    std::uint32_t issuedAtMs{}; // HAL milliseconds, original decode time
+    std::uint32_t issuedAtMs{}; // HAL milliseconds, original command decode or sensor capture time
     std::uint32_t validForMs{};
     std::uint32_t modeGeneration{};
 };

@@ -85,5 +85,21 @@ void clockWrap() {
     assert(reverse.submit(command(-100, max - 30), max - 30));
     apply(reverse, max - 20, 0); apply(reverse, 38, 0); apply(reverse, 39, -100);
 }
+void driveWindow() {
+    WheelControl control(fixture(), true);
+    assert(control.setPermission(true, 1));
+    assert(control.submit({200, 0, 500, 1, 200}, 0));
+    assert(control.advance(0) == 100);
+    control.applied(0, 0); // No slot granted.
+    assert(!control.getStatus().driveStartedAtMs);
+    apply(control, 250, 100);
+    assert(control.getStatus().driveStartedAtMs == 250);
+    assert(control.submit({200, 430, 500, 1, 200}, 430));
+    apply(control, 449, 200);
+    apply(control, 450, 0);
+    assert(control.getStatus().driveStartedAtMs == 250);
+    assert(control.setPermission(false, 1));
+    assert(!control.getStatus().driveStartedAtMs);
 }
-int main() { validation(); reversalAndStop(); transitionsAndFaults(); clockWrap(); }
+}
+int main() { validation(); reversalAndStop(); transitionsAndFaults(); clockWrap(); driveWindow(); }

@@ -4,6 +4,11 @@
 #include <optional>
 
 namespace cubeSatLink {
+// Wheel flags bits 4–5 carry AutoYawState; zero is also emitted by older firmware.
+inline constexpr unsigned autoYawStateShift = 4U;
+inline constexpr unsigned autoYawStateMask = 3U;
+// Older consoles still decode exhausted as inhibited from bits 4–5.
+inline constexpr std::uint8_t autoYawBudgetExhaustedFlag = 1U << 6;
 // Explicit versioned little-endian encoding; no C++ padding/bool/enum on the wire.
 inline constexpr std::size_t actuatorStatusLength = 42;
 static_assert(actuatorStatusLength <= maxPayloadLen);

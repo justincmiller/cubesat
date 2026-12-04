@@ -18,6 +18,7 @@ inline void runTask(std::string_view name) {
     assert(false);
 }
 inline TickType_t xTaskGetTickCount() { return testNowMs; }
+inline TickType_t xTaskGetTickCountFromISR() { return testNowMs; }
 inline void vTaskDelayUntil(TickType_t*, TickType_t) { throw EndCycle{}; }
 inline unsigned ulTaskNotifyTake(int, TickType_t) { throw EndCycle{}; }
 inline void xTaskNotifyGive(TaskHandle_t) {}
