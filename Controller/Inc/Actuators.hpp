@@ -36,7 +36,7 @@ public:
     explicit Supervisor(Controller& controller,
                         const AutoPanelConfig& autoPanelConfig = calibratedAutoPanelConfig(calibratedConfig().panels),
                         bool useYawRate = false) noexcept
-        : mController(controller), mAutoYaw(useYawRate), mAutoPanels(autoPanelConfig) {}
+        : mController(controller), mAutoYaw(useYawRate), mAutoPanels(autoPanelConfig), mUseYawRate(useYawRate) {}
     [[nodiscard]] bool handleCommand(const cubeSatLink::CommandPayload& command,
                                      std::uint32_t receivedAtMs, std::uint32_t nowMs);
     void poll(std::uint32_t nowMs, const light::Sample* lightSample = nullptr,
@@ -45,9 +45,11 @@ private:
     void inhibit();
     [[nodiscard]] bool apply(Action action, std::uint32_t nowMs);
     void capture(std::uint32_t nowMs);
+    void pollFusedManualYaw(std::uint32_t nowMs, const YawRateSample* yawRate);
     Controller& mController;
     AutoYawControl mAutoYaw;
     AutoPanelControl mAutoPanels;
+    bool mUseYawRate;
     AutoYawState mAutoYawState{AutoYawState::Inactive};
     bool mAutoArmed{};
     std::optional<std::uint32_t> mAutoArmedAtMs;
@@ -55,6 +57,7 @@ private:
     std::uint32_t mModeGeneration{};
     std::optional<std::uint32_t> mCommandBarrier;
     std::optional<Controller::ManualYawSetpoint> mForwardedYaw;
+    std::optional<std::uint32_t> mManualYawStopAtMs;
     std::array<std::optional<panels::Request>, 2> mForwardedPanels{};
 };
 }

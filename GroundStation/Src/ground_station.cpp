@@ -155,7 +155,7 @@ void printHelp(const ConsoleState& state) {
         "    ping                  Send Ping (expects Ack)\r\n"
         "    mode <0|1|2|3>        SetMode (0=Safe 1=Auto 2=Manual 3=Hibernation)\r\n"
         "    ctrl <arg0> <arg1>    ManualCtrl (arg0: 0..255, arg1: -32768..32767)\r\n"
-        "    yaw <-%d..%d>     Manual yaw duty permille; 0 stops drive\r\n"
+        "    yaw <-%d..%d>     Manual yaw duty permille; 0 requests a controlled stop\r\n"
         "    status                Request actuator status (commanded values)\r\n"
         "    stop                  Cancel motion; retain panel holding PWM\r\n",
         static_cast<int>(cubeSatLink::manualYawLimitPermille),

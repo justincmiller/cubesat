@@ -272,6 +272,59 @@ void wrap() {
     assert(!supervisor.handleCommand({0x13, 0, 100}, UINT32_MAX - 5, 0));
     assert(send(supervisor, CmdId::ManualYaw, 1, 0, 100)); cycle(supervisor, 100); assert(wheelOutput);
 }
+void manualYawRateStop() {
+    for (const bool explicitZero : {false, true}) {
+        reset();
+        Controller controller;
+        actuators::Supervisor supervisor(
+            controller, actuators::calibratedAutoPanelConfig(actuators::calibratedConfig().panels), true);
+        const auto tick = [&](std::uint32_t now, const YawRateSample* rate) {
+            testNowMs = now;
+            supervisor.poll(now, nullptr, rate);
+            runTask("wheel");
+        };
+        assert(send(supervisor, CmdId::SetMode, 0, 2));
+        const std::int16_t turn = explicitZero ? 850 : -850;
+        assert(send(supervisor, CmdId::ManualYaw, 1, 0, turn));
+        tick(20, nullptr);
+        assert(wheelOutput * turn > 0);
+
+        const std::uint32_t stoppedAt = explicitZero ? 100 : 501;
+        if (explicitZero) assert(send(supervisor, CmdId::ManualYaw, stoppedAt, 0, 0));
+        // A pre-stop sample cannot drive the correction. The shared power gap starts at release.
+        YawRateSample rate{stoppedAt - 1, turn > 0 ? -1000 : 1000};
+        tick(stoppedAt, &rate);
+        assert(!wheelOutput);
+        for (auto now = stoppedAt + 20; now <= stoppedAt + 100; now += 20) {
+            rate.capturedAtMs = now;
+            tick(now, &rate);
+        }
+        assert(wheelOutput * turn > 0); // Opposes the measured reverse motion.
+        rate = {stoppedAt + 120, 0};
+        tick(stoppedAt + 120, &rate);
+        assert(!wheelOutput);
+        rate = {stoppedAt + 220, turn > 0 ? -1000 : 1000};
+        tick(rate.capturedAtMs, &rate);
+        assert(wheelOutput * turn > 0);
+
+        if (explicitZero) {
+            assert(send(supervisor, CmdId::StopMotion, stoppedAt + 221));
+            rate.capturedAtMs = stoppedAt + 340;
+            tick(rate.capturedAtMs, &rate);
+            assert(!wheelOutput);
+        } else {
+            rate.capturedAtMs = stoppedAt + 380;
+            tick(rate.capturedAtMs, &rate);
+            assert(wheelOutput);
+            testNowMs = stoppedAt + 400;
+            runTask("wheel"); // The window expires independently of the supervisor.
+            assert(!wheelOutput);
+            rate.capturedAtMs = stoppedAt + 420;
+            tick(rate.capturedAtMs, &rate);
+            assert(!wheelOutput);
+        }
+    }
+}
 void manualSoftRampDown() {
     reset(); Controller controller; actuators::Supervisor supervisor(controller);
     assert(send(supervisor, CmdId::SetMode, 0, 2));
@@ -326,4 +379,5 @@ int main() {
     powerFaultAndRefusals();
     wrap();
     manualSoftRampDown();
+    manualYawRateStop();
 }

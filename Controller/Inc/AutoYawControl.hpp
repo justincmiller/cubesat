@@ -22,6 +22,9 @@ struct YawRateSample {
     std::int32_t rightCdegPerSec;
 };
 
+// Provisional mapping, verify on the assembled body.
+inline constexpr int rightYawDutySign = 1;
+
 // A decision without a request cancels wheel drive. All times use the HAL clock.
 class AutoYawControl {
 public:

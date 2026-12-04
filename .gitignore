@@ -7,4 +7,5 @@
 /CMakeUserPresets.json
 
 # VS Code workspace settings
-/.vscode/
+/.vscode/*
+!/.vscode/tasks.json

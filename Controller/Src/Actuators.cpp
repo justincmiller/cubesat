@@ -1,8 +1,15 @@
 #include "Actuators.hpp"
 #include "FreeRTOS.h"
 #include "task.h"
+#include <algorithm>
 
-namespace { actuators::Status snapshot; }
+namespace {
+actuators::Status snapshot;
+constexpr std::uint32_t manualYawSettleMs = 400;
+constexpr std::uint32_t yawRateFreshMs = 60;
+constexpr int manualYawSettleRateCdegPerSec = 200;
+constexpr std::int16_t manualYawCorrectionDutyPermille = 750;
+}
 namespace actuators {
 Status getStatus() {
     taskENTER_CRITICAL(); const auto status = snapshot; taskEXIT_CRITICAL(); return status;
@@ -50,6 +57,7 @@ void Supervisor::inhibit() {
     panels::setPermission(false, mModeGeneration);
     power::setMotionAllowed(false);
     mForwardedYaw.reset(); mForwardedPanels = {};
+    mManualYawStopAtMs.reset();
     mAutoYaw.reset();
     mAutoPanels.reset();
     mAutoArmed = false;
@@ -117,6 +125,45 @@ bool Supervisor::handleCommand(const cubeSatLink::CommandPayload& command, std::
     }
     return accepted;
 }
+// Called with the same critical section as wheel permission and output changes.
+void Supervisor::pollFusedManualYaw(std::uint32_t now, const YawRateSample* yawRate) {
+    const auto yaw = mController.readManualYaw(now);
+    if (yaw && yaw->dutyPermille != 0) {
+        if (mManualYawStopAtMs) wheel::setPermission(false, mModeGeneration);
+        mManualYawStopAtMs.reset();
+        wheel::setPermission(true, mModeGeneration);
+        if ((!mForwardedYaw || mForwardedYaw->receivedAtMs != yaw->receivedAtMs) &&
+            wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, mModeGeneration}))
+            mForwardedYaw = yaw;
+        return;
+    }
+
+    if (mForwardedYaw) {
+        // A queued command that never drove the wheel cannot start a correction.
+        if (wheel::getStatus().driveStartedAtMs) {
+            mManualYawStopAtMs = yaw ? yaw->receivedAtMs
+                                     : mForwardedYaw->receivedAtMs + mForwardedYaw->validForMs;
+        }
+        mForwardedYaw.reset();
+        wheel::setPermission(false, mModeGeneration);
+    }
+    const auto stopAge = mManualYawStopAtMs ? now - *mManualYawStopAtMs : manualYawSettleMs;
+    if (stopAge >= manualYawSettleMs) mManualYawStopAtMs.reset();
+    const auto rateAge = yawRate ? now - yawRate->capturedAtMs : yawRateFreshMs;
+    if (!mManualYawStopAtMs || rateAge >= yawRateFreshMs || rateAge > stopAge ||
+        (yawRate->rightCdegPerSec >= -manualYawSettleRateCdegPerSec &&
+         yawRate->rightCdegPerSec <= manualYawSettleRateCdegPerSec)) {
+        wheel::setPermission(false, mModeGeneration);
+        return;
+    }
+    const auto duty = yawRate->rightCdegPerSec > 0 ? -manualYawCorrectionDutyPermille
+                                                  : manualYawCorrectionDutyPermille;
+    const auto validForMs = std::min(yawRateFreshMs, manualYawSettleMs - stopAge + rateAge);
+    wheel::setPermission(true, mModeGeneration);
+    (void)wheel::submit({static_cast<std::int16_t>(duty * rightYawDutySign),
+                        yawRate->capturedAtMs, validForMs, mModeGeneration});
+}
+
 void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample, const YawRateSample* yawRate) {
     power::poll();
     if (power::getStatus().fault != power::Fault::None || wheel::getStatus().fault != wheel::Fault::None ||
@@ -141,7 +188,8 @@ void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample, const
     const auto autoPanels = mAutoYawState == AutoYawState::Aligned
         ? mAutoPanels.step(lightSample, now) : std::nullopt;
     power::setMotionAllowed(manual || autoYaw.request.has_value() || autoPanels.has_value());
-    wheel::setPermission(manual || autoYaw.request.has_value(), mModeGeneration);
+    if (manual && mUseYawRate) pollFusedManualYaw(now, yawRate);
+    else wheel::setPermission(manual || autoYaw.request.has_value(), mModeGeneration);
     panels::setPermission(manual || autoPanels.has_value(), mModeGeneration);
     if (!autoYaw.request) mForwardedAutoFrame.reset();
     else if (mForwardedAutoFrame != autoYaw.request->issuedAtMs) {
@@ -165,10 +213,12 @@ void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample, const
             if (panels::submit(*request)) mForwardedPanels[i] = request;
         }
     }
-    const auto yaw = mController.readManualYaw(now);
-    if (!yaw) mForwardedYaw.reset();
-    else if (!mForwardedYaw || mForwardedYaw->receivedAtMs != yaw->receivedAtMs || mForwardedYaw->dutyPermille != yaw->dutyPermille) {
-        if (wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, mModeGeneration, 0U, true})) mForwardedYaw = yaw;
+    if (manual && !mUseYawRate) {
+        const auto yaw = mController.readManualYaw(now);
+        if (!yaw) mForwardedYaw.reset();
+        else if (!mForwardedYaw || mForwardedYaw->receivedAtMs != yaw->receivedAtMs || mForwardedYaw->dutyPermille != yaw->dutyPermille) {
+            if (wheel::submit({yaw->dutyPermille, yaw->receivedAtMs, yaw->validForMs, mModeGeneration, 0U, true})) mForwardedYaw = yaw;
+        }
     }
     capture(now);
 }

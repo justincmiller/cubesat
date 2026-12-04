@@ -3,8 +3,7 @@
 #include <cstdlib>
 
 namespace {
-// Observed motor breakaway: 675 permille. Verify that positive duty yaws the body right.
-constexpr int rightDutySign = 1;
+// Observed motor breakaway: 675 permille.
 constexpr int coarseDutyPermille = 850;
 constexpr int fineDutyPermille = 750;
 constexpr int enterDeadbandPermille = 50;
@@ -146,7 +145,7 @@ AutoYawDecision AutoYawControl::step(const light::Sample* input, std::uint32_t n
     // Identify the pair by its latest timestamp but expire with its oldest sample.
     const auto remainingMs = mBurstStartedAtMs ? driveWindowMs - driveAge : powerWaitMs - (nowMs - *mWaitingSinceMs);
     const auto validForMs = newestAge + std::min(light::staleMs - oldestAge, remainingMs);
-    decision.request = AutoYawRequest{static_cast<std::int16_t>(duty * rightDutySign),
+    decision.request = AutoYawRequest{static_cast<std::int16_t>(duty * rightYawDutySign),
                                       nowMs - newestAge, validForMs, driveWindowMs};
     return decision;
 }
