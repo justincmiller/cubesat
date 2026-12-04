@@ -104,4 +104,38 @@ int main() {
         assert(!control.step(&sample, start + 699, {}).request);
     }
     assert(step(4200, 4200).request);
+
+    // The optical error points right, but excessive rightward rate needs left torque.
+    AutoYawControl fused(true);
+    sample.estimate.coarseDirection = light::Direction::Front;
+    sample.estimate.horizontalPermille = 100;
+    sample.capturedAtMs = 100;
+    YawRateSample rate{120, 2500};
+    auto fusedDecision = fused.step(&sample, 120, {}, &rate);
+    assert(fusedDecision.request && fusedDecision.request->dutyPermille == -750);
+    assert(fusedDecision.request->issuedAtMs == 120 && fusedDecision.request->validForMs == 40);
+    assert(fusedDecision.request->maximumDriveMs == 160);
+    sample.capturedAtMs = 180;
+    assert(fused.step(&sample, 180, 130, &rate).state == AutoYawState::Inhibited);
+    assert(fused.step(&sample, 180, {}, nullptr).state == AutoYawState::Inhibited);
+
+    fused.reset();
+    sample.estimate.horizontalPermille = 0;
+    for (std::uint32_t now = 200; now <= 500; now += 20) {
+        sample.capturedAtMs = now;
+        rate = {now, 0};
+        fusedDecision = fused.step(&sample, now, {}, &rate);
+        assert(!fusedDecision.request);
+        assert(fusedDecision.state == (now == 500 ? AutoYawState::Aligned : AutoYawState::Acquiring));
+    }
+    // Spin-down moves the body left even while the lamp is centered.
+    sample.capturedAtMs = 520;
+    rate = {520, -2000};
+    fusedDecision = fused.step(&sample, 520, {}, &rate);
+    assert(fusedDecision.state == AutoYawState::Acquiring);
+    assert(fusedDecision.request && fusedDecision.request->dutyPermille == 750);
+    sample.capturedAtMs = 540;
+    rate = {540, 0};
+    fusedDecision = fused.step(&sample, 540, 520, &rate);
+    assert(fusedDecision.state == AutoYawState::Acquiring && !fusedDecision.request);
 }

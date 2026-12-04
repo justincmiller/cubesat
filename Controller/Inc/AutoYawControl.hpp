@@ -17,14 +17,22 @@ struct AutoYawDecision {
     std::optional<AutoYawRequest> request;
 };
 
+struct YawRateSample {
+    std::uint32_t capturedAtMs;
+    std::int32_t rightCdegPerSec;
+};
+
 // A decision without a request cancels wheel drive. All times use the HAL clock.
 class AutoYawControl {
 public:
+    explicit AutoYawControl(bool useYawRate = false) noexcept : mUseYawRate(useYawRate) {}
     void reset() noexcept;
     [[nodiscard]] AutoYawDecision step(const light::Sample* input, std::uint32_t nowMs,
-                                       std::optional<std::uint32_t> driveStartedAtMs) noexcept;
+                                       std::optional<std::uint32_t> driveStartedAtMs,
+                                       const YawRateSample* yawRate = nullptr) noexcept;
 
 private:
+    bool mUseYawRate;
     std::optional<std::uint32_t> mBurstStartedAtMs;
     std::optional<std::uint32_t> mWaitingSinceMs;
     std::optional<std::uint32_t> mRestStartedAtMs;

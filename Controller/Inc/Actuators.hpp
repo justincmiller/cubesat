@@ -34,11 +34,13 @@ enum class Action : std::uint8_t { StopMotion, EmergencyDisable, ClearFaults };
 class Supervisor {
 public:
     explicit Supervisor(Controller& controller,
-                        const AutoPanelConfig& autoPanelConfig = calibratedAutoPanelConfig(calibratedConfig().panels)) noexcept
-        : mController(controller), mAutoPanels(autoPanelConfig) {}
+                        const AutoPanelConfig& autoPanelConfig = calibratedAutoPanelConfig(calibratedConfig().panels),
+                        bool useYawRate = false) noexcept
+        : mController(controller), mAutoYaw(useYawRate), mAutoPanels(autoPanelConfig) {}
     [[nodiscard]] bool handleCommand(const cubeSatLink::CommandPayload& command,
                                      std::uint32_t receivedAtMs, std::uint32_t nowMs);
-    void poll(std::uint32_t nowMs, const light::Sample* lightSample = nullptr);
+    void poll(std::uint32_t nowMs, const light::Sample* lightSample = nullptr,
+              const YawRateSample* yawRate = nullptr);
 private:
     void inhibit();
     [[nodiscard]] bool apply(Action action, std::uint32_t nowMs);

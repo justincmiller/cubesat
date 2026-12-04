@@ -117,7 +117,7 @@ bool Supervisor::handleCommand(const cubeSatLink::CommandPayload& command, std::
     }
     return accepted;
 }
-void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample) {
+void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample, const YawRateSample* yawRate) {
     power::poll();
     if (power::getStatus().fault != power::Fault::None || wheel::getStatus().fault != wheel::Fault::None ||
         panels::getStatus(panels::Panel::Left).fault != panels::Fault::None ||
@@ -133,7 +133,9 @@ void Supervisor::poll(std::uint32_t now, const light::Sample* lightSample) {
         if (mAutoArmedAtMs && now - *mAutoArmedAtMs >= light::staleMs) mAutoArmedAtMs.reset();
         if (mAutoArmedAtMs && lightSample &&
             now - lightSample->capturedAtMs >= now - *mAutoArmedAtMs) lightSample = nullptr;
-        autoYaw = mAutoYaw.step(lightSample, now, wheel::getStatus().driveStartedAtMs);
+        if (mAutoArmedAtMs && yawRate &&
+            now - yawRate->capturedAtMs >= now - *mAutoArmedAtMs) yawRate = nullptr;
+        autoYaw = mAutoYaw.step(lightSample, now, wheel::getStatus().driveStartedAtMs, yawRate);
     }
     mAutoYawState = automatic ? autoYaw.state : AutoYawState::Inactive;
     const auto autoPanels = mAutoYawState == AutoYawState::Aligned

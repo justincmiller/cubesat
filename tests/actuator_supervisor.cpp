@@ -15,6 +15,13 @@ bool PanelDriver::init(const panels::Config& config) noexcept { mConfig = config
 bool PanelDriver::setPosition(panels::Panel panel, std::int16_t angle) noexcept {
     assert(criticalDepth); const auto i = static_cast<unsigned>(panel); panelOutput[i] = true; panelAngle[i] = angle; return true;
 }
+bool PanelDriver::setContinuousDrive(panels::Panel panel, std::int8_t direction) noexcept {
+    assert(criticalDepth);
+    if (direction < -1 || direction > 1) return false;
+    panelOutput[static_cast<unsigned>(panel)] = true;
+    return true;
+}
+void PanelDriver::disableChannel(panels::Panel panel) noexcept { panelOutput[static_cast<unsigned>(panel)] = false; }
 void PanelDriver::disable() noexcept { panelOutput = {}; }
 
 namespace {
@@ -22,9 +29,11 @@ using cubeSatLink::CmdId;
 using Mode = Controller::Mode;
 void reset() {
     taskCount = 0; testNowMs = 0;
-    const auto config = actuators::calibratedConfig();
+    auto config = actuators::calibratedConfig();
     assert(config.power.policy == power::Policy::Staggered && config.wheel.driver.enabled);
     assert(config.panels.calibration[1].reversed);
+    // This fixture exercises positional holding and staggered settling.
+    config.panels.calibration[0].mode = panels::Mode::Positional;
     power::init(config.power); wheel::init(config.wheel); panels::init(config.panels);
 }
 bool send(actuators::Supervisor& supervisor, CmdId id, std::uint32_t now, std::uint8_t arg0 = 0, std::int16_t arg1 = 0) {
@@ -146,6 +155,31 @@ void automaticYaw() {
     assert(send(supervisor, CmdId::SetMode, 421, 3));
     assert(stepAuto(440, 435) == AutoYawState::Inactive && !wheelOutput);
 }
+void fusedYaw() {
+    reset();
+    Controller controller;
+    actuators::Supervisor supervisor(
+        controller, actuators::calibratedAutoPanelConfig(actuators::calibratedConfig().panels), true);
+    assert(send(supervisor, CmdId::SetMode, 10, 1));
+    light::Sample sample{};
+    sample.estimate.valid = true;
+    sample.estimate.frontUsable = true;
+    sample.estimate.coarseDirection = light::Direction::Front;
+    sample.capturedAtMs = 19;
+    YawRateSample rate{10, -2000};
+    testNowMs = 20;
+    supervisor.poll(20, &sample, &rate);
+    runTask("wheel");
+    assert(!wheelOutput && actuators::getStatus().autoYawState == AutoYawState::Inhibited);
+    rate.capturedAtMs = 39;
+    testNowMs = 40;
+    supervisor.poll(40, &sample, &rate);
+    runTask("wheel");
+    assert(wheelOutput > 0 && actuators::getStatus().autoYawState == AutoYawState::Acquiring);
+    testNowMs = 79;
+    runTask("wheel");
+    assert(!wheelOutput); // The older light scan expires before the gyro sample.
+}
 void automaticPanels() {
     reset();
     Controller controller;
@@ -253,17 +287,17 @@ void manualSoftRampDown() {
     cycle(supervisor, 220);
     assert(wheelOutput == 0 && power::getStatus().activeMask == 0);
 
-    // Full 1000 permille manual command expiring at 3000 ms completes 2000 ms ramp-down without ActivityTimeout.
+    // A full-duty command expires after 500 ms and completes ramp-down without ActivityTimeout.
     assert(send(supervisor, CmdId::ManualYaw, 350, 0, 1000));
     for (std::uint32_t now = 360; now <= 440; now += 20) cycle(supervisor, now);
     assert(wheelOutput == 1000);
-    cycle(supervisor, 3340); assert(wheelOutput == 1000);
-    for (int expected = 990, now = 3360; expected > 0; expected -= 10, now += 20) {
+    cycle(supervisor, 840); assert(wheelOutput == 1000);
+    for (int expected = 990, now = 860; expected > 0; expected -= 10, now += 20) {
         cycle(supervisor, static_cast<std::uint32_t>(now));
         assert(wheelOutput == expected);
         assert(power::getStatus().activeMask == 1 && power::getStatus().fault == power::Fault::None);
     }
-    cycle(supervisor, 5340);
+    cycle(supervisor, 2840);
     assert(wheelOutput == 0 && power::getStatus().activeMask == 0);
     assert(controller.getMode() == Mode::Manual && power::getStatus().fault == power::Fault::None);
 
@@ -285,6 +319,7 @@ void manualSoftRampDown() {
 }
 int main() {
     automaticYaw();
+    fusedYaw();
     automaticPanels();
     yawWaitsForPanel();
     stopAndRecovery();

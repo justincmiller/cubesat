@@ -77,7 +77,12 @@ void runController(void*) {
     cubeSatLink::TelemetryPayload telem{};
 
     std::uint32_t loopCount = 0U;
+#ifdef CUBESAT_IMU_ENABLED
+    actuators::Supervisor supervisor(controller,
+        actuators::calibratedAutoPanelConfig(actuators::calibratedConfig().panels), true);
+#else
     actuators::Supervisor supervisor(controller);
+#endif
     auto nextWake = xTaskGetTickCount();
 
     for (;;) {
@@ -102,7 +107,22 @@ void runController(void*) {
                          controller.getMode() == Controller::Mode::Manual);
         light::Sample lightSample{};
         bool lightValid = light::readLatest(lightSample);
-        supervisor.poll(HAL_GetTick(), lightValid ? &lightSample : nullptr);
+        const YawRateSample* yawRate = nullptr;
+#ifdef CUBESAT_IMU_ENABLED
+        imu::Sample imuSample{};
+        const bool imuValid = imu::readLatest(imuSample);
+        // Provisional mounting: sensor +Z measures rightward body yaw.
+        constexpr unsigned yawGyroAxis = 2;
+        constexpr int rightYawGyroSign = 1;
+        constexpr std::int32_t gyroFullScaleCdegPerSec = 200000;
+        constexpr std::int32_t gyroCountsPerFullScale = 32768;
+        // Reduce the scale first so the fixed-point multiplication fits in int32_t.
+        const auto rightRate = rightYawGyroSign * imuSample.gyroCounts[yawGyroAxis] *
+                               (gyroFullScaleCdegPerSec / 32) / (gyroCountsPerFullScale / 32);
+        const YawRateSample rateSample{imuSample.dataReadyMs, rightRate};
+        if (imuValid) yawRate = &rateSample;
+#endif
+        supervisor.poll(HAL_GetTick(), lightValid ? &lightSample : nullptr, yawRate);
         if (controller.getMode() == Controller::Mode::Safe) {
             light::setActive(false);
             lightValid = false;
@@ -113,8 +133,6 @@ void runController(void*) {
         if ((loopCount % telemetryDivisor) == 0U) {
             telem.mode = static_cast<std::uint8_t>(controller.getMode());
 #ifdef CUBESAT_IMU_ENABLED
-            imu::Sample imuSample{};
-            const bool imuValid = imu::readLatest(imuSample);
             imu::EulerAnglesCdeg angles{};
             if (imuValid && imuSample.hasQuaternion &&
                 imu::quaternionQ30ToEulerCdeg(imuSample.quaternionQ30, angles)) {
