@@ -2,6 +2,8 @@
 
 import argparse
 import binascii
+from datetime import datetime, timezone
+from pathlib import Path
 import socket
 import struct
 import threading
@@ -11,6 +13,10 @@ import time
 MODES = ("Safe", "Auto", "Manual", "Hibernation")
 SIMPLE_COMMANDS = {"stop": 0x15, "estop": 0x16, "recover": 0x17, "status": 0x18}
 PACKET_LENGTHS = {1: 24, 3: 4, 4: 42, 5: 2}
+COMMAND_ACCEPTED = 0  # cubeSatLink::Result::Accepted
+COMMAND_REJECTED = 1
+SET_MODE_COMMAND = 0x10
+MANUAL_MODE = 2
 ACTUATOR_FAULTS = {0: "None", 1: "Emergency", 2: "Driver", 3: "Power"}
 POWER_FAULTS = {0: "None", 1: "ActivityTimeout"}
 KEYBOARD_DUTY = 750
@@ -49,8 +55,8 @@ def parse_command(line):
     if command == "turn" and len(args) in (1, 2):
         degrees = int(args[0])
         speed = int(args[1]) if len(args) == 2 else 30
-        if 3 <= abs(degrees) <= 60 and 10 <= speed <= 60 and abs(degrees) * 100 <= speed * 160:
-            return 0x19, speed, degrees * 100
+        if -360 <= degrees <= 360 and 10 <= speed <= 60:
+            return 0x1A, speed, degrees
     raise ValueError("Unknown command or arguments out of range. See the command examples.")
 
 
@@ -108,7 +114,8 @@ def describe_frame(kind, payload):
         return (f"Wheel duty {duty:+d} permille | {' | '.join(actuators)} | "
                 f"Power fault {power}, revoked mask 0x{payload[33]:02X}")
     if kind == 5:
-        result = "accepted" if payload[1] == 1 else "rejected"
+        result = {COMMAND_ACCEPTED: "accepted", COMMAND_REJECTED: "rejected"}.get(
+            payload[1], f"returned unknown result {payload[1]}")
         return f"Command 0x{payload[0]:02X} {result}."
     return None
 
@@ -143,6 +150,133 @@ def check_link(sock):
         print("No UDP reply. Check that Windows joined CubeSat_UDP_AP, the controller is powered, "
               "and the CubeSat ESP32 is wired to controller USART6.")
     return 1
+
+
+def trace_turn(sock, command, log):
+    reader = FrameReader()
+    sock.send(encode_command(0x12, 1))
+    deadline = time.monotonic() + 3.0
+    started = None
+    next_status_at = 0.0
+    accepted = None
+    saw_yaw = False
+    saw_status = False
+    last_baseline = None
+    saw_controller_reply = False
+    manual_requested = False
+    manual_accepted = False
+    last_yaw_at = None
+    last_status_at = None
+    stage_limit_cdeg = min(6000, command[1] * 160)
+    stages = (abs(command[2]) * 100 + stage_limit_cdeg - 1) // stage_limit_cdeg
+    duration = max(TRACE_DURATION_S, 8.1 * stages + 1.0)
+
+    def record(message):
+        print(message, flush=True)
+        print(message, file=log, flush=True)
+
+    def abort(reason):
+        try:
+            sock.send(encode_command(SIMPLE_COMMANDS["stop"]))
+            record(f"{reason} Sent a stop request.")
+        except OSError as error:
+            record(f"{reason} Stop request could not be sent: {error}")
+        return 1
+
+    try:
+        while time.monotonic() < deadline:
+            now = time.monotonic()
+            if started is not None and (
+                now - last_yaw_at >= TELEMETRY_TIMEOUT_S or now - last_status_at >= TELEMETRY_TIMEOUT_S
+            ):
+                return abort("Turn monitoring lost telemetry or actuator status.")
+            if now >= next_status_at:
+                sock.send(encode_command(SIMPLE_COMMANDS["status"]))
+                next_status_at = now + TRACE_STATUS_PERIOD_S
+            try:
+                data = sock.recv(4096)
+            except TimeoutError:
+                continue
+            now = time.monotonic()
+            for kind, payload in reader.feed(data, now):
+                status = kind == 4 and payload[0] == 1
+                if status and any(payload[index] for index in (11, 16, 23, 30)):
+                    record(describe_frame(kind, payload))
+                    if started is not None:
+                        return abort("An actuator or power fault was reported.")
+                    record("An actuator or power fault was reported. No turn was sent.")
+                    return 1
+                if started is None:
+                    saw_controller_reply = True
+                    if manual_requested and kind == 5 and payload[0] == SET_MODE_COMMAND:
+                        record(describe_frame(kind, payload))
+                        if payload[1] != COMMAND_ACCEPTED:
+                            record("Manual mode was not accepted. No turn was sent.")
+                            return 1
+                        manual_accepted = True
+                    if kind == 1:
+                        last_baseline = describe_frame(kind, payload)
+                        last_yaw_at = now if payload[0] == MANUAL_MODE else None
+                        if payload[0] != MANUAL_MODE and not manual_requested:
+                            record(f"Last telemetry: {last_baseline}")
+                            sock.send(encode_command(SET_MODE_COMMAND, MANUAL_MODE))
+                            manual_requested = True
+                            deadline = now + 3.0
+                            record("Requested Manual mode.")
+                    if (status and payload[1] == MANUAL_MODE and payload[12] & 1
+                            and payload[13:15] == b"\x00\x00" and payload[32] == 0
+                            and last_yaw_at is not None and now - last_yaw_at < TELEMETRY_TIMEOUT_S and
+                            (not manual_requested or manual_accepted)):
+                        record(f"[ 0.00s] Baseline {last_baseline}")
+                        record(f"[ 0.00s] Preflight {describe_frame(kind, payload)}")
+                        sock.send(encode_command(*command))
+                        started = now
+                        last_status_at = now
+                        deadline = now + duration
+                        record("[ 0.00s] Turn command sent.")
+                    continue
+                if kind == 1:
+                    last_yaw_at = now
+                    if payload[0] != MANUAL_MODE:
+                        return abort(f"Controller left Manual mode: {describe_frame(kind, payload)}.")
+                if status:
+                    last_status_at = now
+                if kind == 5 and payload[0] == command[0]:
+                    accepted = {COMMAND_ACCEPTED: True, COMMAND_REJECTED: False}.get(payload[1])
+                    if accepted is False:
+                        deadline = min(deadline, now + 1.0)
+                if kind == 5 and payload == bytes((SIMPLE_COMMANDS["status"], COMMAND_ACCEPTED)):
+                    continue
+                report = describe_frame(kind, payload)
+                if report:
+                    record(f"[{now - started:5.2f}s] {report}")
+                    saw_yaw |= kind == 1
+                    saw_status |= kind == 4
+    except (KeyboardInterrupt, OSError):
+        if started is not None:
+            try:
+                sock.send(encode_command(SIMPLE_COMMANDS["stop"]))
+            except OSError:
+                pass
+        raise
+
+    if started is None:
+        if last_baseline is not None:
+            record(f"Last telemetry: {last_baseline}")
+            record("Fresh Manual telemetry and idle, fault-free wheel status were not confirmed. No turn was sent.")
+        elif saw_controller_reply:
+            record("Controller replied, but no orientation telemetry arrived. No turn was sent.")
+        else:
+            record("No controller reply. Run --check to diagnose the Wi-Fi bridge. No turn was sent.")
+        return 1
+    if accepted is False:
+        record("Turn rejected. See actuator status above.")
+        return 1
+    if accepted is not True or not (saw_yaw and saw_status):
+        record("Incomplete capture. Check the turn acknowledgement and telemetry in the log.")
+        return 1
+    record("Trace complete.")
+    return 0
 
 
 class Remote:
@@ -199,7 +333,7 @@ class Remote:
                     report = f"wheel {duty:+d} permille{waiting}"
                     if payload[11] or payload[30]:
                         report = describe_frame(kind, payload)
-                elif tracing and kind == 5 and payload == bytes((0x18, 1)):
+                elif tracing and kind == 5 and payload == bytes((SIMPLE_COMMANDS["status"], COMMAND_ACCEPTED)):
                     continue
                 if report:
                     if tracing:
@@ -305,7 +439,16 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--keys", action="store_true", help="use Windows keyboard controls instead of line commands")
     modes.add_argument("--check", action="store_true", help="check for a controller Ping reply without moving anything")
+    modes.add_argument("--trace-turn", type=int, metavar="DEGREES",
+                       help="send one Manual turn and record a Wi-Fi trace")
+    parser.add_argument("--trace-speed", type=int, default=30, metavar="DEG_PER_SEC",
+                        help="speed for --trace-turn, from 10 to 60 deg/s (default: 30)")
     args = parser.parse_args()
+    if args.trace_turn is not None:
+        try:
+            trace_command = parse_command(f"turn {args.trace_turn} {args.trace_speed}")
+        except ValueError as error:
+            parser.error(str(error))
     if args.keys:
         try:
             import msvcrt
@@ -320,6 +463,16 @@ def main():
             print(f"UDP {local[0]}:{local[1]} -> {args.host}:{args.port}", flush=True)
             if args.check:
                 return check_link(sock)
+            if args.trace_turn is not None:
+                directory = Path(__file__).resolve().parent.parent / "build"
+                directory.mkdir(exist_ok=True)
+                timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                path = directory / f"turn-{args.trace_turn}-{timestamp}.log"
+                with path.open("x", encoding="utf-8") as log:
+                    print(f"Log: {path}", flush=True)
+                    print(f"Turn {args.trace_turn} degrees at {args.trace_speed} deg/s | {timestamp}",
+                          file=log, flush=True)
+                    return trace_turn(sock, trace_command, log)
             remote = Remote(sock)
             remote.send(0x12, 1)  # Registers this socket as the bridge's reply destination.
             receiver = threading.Thread(target=remote.receive)
