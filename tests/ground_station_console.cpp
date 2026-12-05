@@ -247,6 +247,85 @@ void checkCommandHistory() {
     checkCommands({CmdId::ManualYaw});
     assert(commands[0].arg1 == 30);
 }
+void checkSingleLineTelemetryAndLogs() {
+    startConsole();
+    assert(!gConsoleState.telemLineActive);
+    static_assert(telemLogCapacity == 2048U);
+
+    // First telemetry packet prints with auto-wrap disabled and without moving cursor up.
+    consoleTx.clear();
+    nextTelem = cubeSatLink::TelemetryPayload{};
+    nextTelem->pitchCdeg = 123;
+    drainLinkRx(gConsoleState);
+    assert(gConsoleState.telemLineActive);
+    assert(consoleTx.find("\x1b[?7l") != std::string::npos);
+    assert(consoleTx.find("\x1b[?7h") != std::string::npos);
+    assert(consoleTx.find("\x1b[1A") == std::string::npos);
+    assert(consoleTx.find("pitch=123") != std::string::npos);
+
+    // Second telemetry packet moves cursor up 1 line to overwrite the previous telemetry line.
+    consoleTx.clear();
+    nextTelem = cubeSatLink::TelemetryPayload{};
+    nextTelem->pitchCdeg = 456;
+    drainLinkRx(gConsoleState);
+    assert(gConsoleState.telemLineActive);
+    assert(consoleTx.find("\r\x1b[2K\x1b[1A\r\x1b[2K") == 0U);
+    assert(consoleTx.find("pitch=456") != std::string::npos);
+
+    // Async event clears the active telemetry line so it won't be overwritten on the next packet.
+    consoleTx.clear();
+    nextResult = cubeSatLink::CommandResultPayload{0x12, 0};
+    drainLinkRx(gConsoleState);
+    assert(!gConsoleState.telemLineActive);
+    assert(consoleTx.find("\r\x1b[2K\x1b[1A\r\x1b[2K[RESULT] cmd=0x12 accepted") == 0U);
+
+    consoleTx.clear();
+    nextTelem = cubeSatLink::TelemetryPayload{};
+    drainLinkRx(gConsoleState);
+    assert(gConsoleState.telemLineActive);
+    assert(consoleTx.find("\x1b[1A") == std::string::npos);
+
+    // Submitting a command clears the live telemetry line above the prompt.
+    consoleTx.clear();
+    deliver("ping\r\n");
+    drainAll();
+    assert(!gConsoleState.telemLineActive);
+    assert(consoleTx.find("\r\x1b[2K\x1b[1A\r\x1b[2K> ping\r\n") != std::string::npos);
+
+    // Verify large log buffer capacity, default count, logs all, logs <n>, and wraparound.
+    startConsole();
+    for (std::uint32_t i = 0U; i < telemLogCapacity + 10U; ++i) {
+        nextTelem = cubeSatLink::TelemetryPayload{};
+        nextTelem->yawCdeg = static_cast<std::int16_t>(i & 0x7FFFU);
+        drainLinkRx(gConsoleState);
+    }
+    assert(gConsoleState.logCount == telemLogCapacity);
+    assert(gConsoleState.logSeq == telemLogCapacity + 10U);
+
+    consoleTx.clear();
+    deliver("logs\r\n");
+    drainAll();
+    assert(consoleTx.find("showing last 32 of 2048 stored") != std::string::npos);
+    assert(consoleTx.find("[#2027 ") != std::string::npos);
+    assert(consoleTx.find("[#2058 ") != std::string::npos);
+    assert(consoleTx.find("[#2026 ") == std::string::npos);
+
+    consoleTx.clear();
+    deliver("logs 5\r\n");
+    drainAll();
+    assert(consoleTx.find("showing last 5 of 2048 stored") != std::string::npos);
+    assert(consoleTx.find("[#2054 ") != std::string::npos);
+    assert(consoleTx.find("[#2058 ") != std::string::npos);
+    assert(consoleTx.find("[#2053 ") == std::string::npos);
+
+    consoleTx.clear();
+    deliver("logs all\r\n");
+    drainAll();
+    assert(consoleTx.find("Telemetry Logs (showing 2048 of 2048 stored):") != std::string::npos);
+    assert(consoleTx.find("[#11 ") != std::string::npos);
+    assert(consoleTx.find("[#2058 ") != std::string::npos);
+    assert(consoleTx.find("[#10 ") == std::string::npos);
+}
 } // namespace
 
 namespace gsCommsTask {
@@ -282,6 +361,7 @@ int main() {
     checkPanelConsole();
     checkSupervisorConsole();
     checkCommandHistory();
+    checkSingleLineTelemetryAndLogs();
     std::puts("GroundStation console host tests passed: paste during telemetry, CRLF, RX queue overflow, UART recovery, overlength rejection, and backspace.");
 }
 

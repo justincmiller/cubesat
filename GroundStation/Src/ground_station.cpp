@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
+#include <type_traits>
 
 namespace {
 
@@ -28,7 +30,8 @@ constexpr TickType_t loopPeriod        = pdMS_TO_TICKS(20U);
 constexpr std::uint32_t ledDivisor     = 25U; // 25 * 20 ms = 500 ms heartbeat blink
 constexpr std::size_t cmdLineMaxLen    = 96U;
 constexpr std::size_t printBufLen      = 512U;
-constexpr std::size_t telemLogCapacity = 32U;
+constexpr std::size_t telemLogCapacity = 2048U;
+constexpr std::size_t defaultLogPrintCount = 32U;
 constexpr std::size_t cmdHistoryCapacity = 8U;
 constexpr UBaseType_t consoleRxQueueLength = 512U;
 constexpr std::size_t maxConsoleRxBytesPerCycle = 128U;
@@ -82,11 +85,20 @@ struct ConsoleState {
     bool hasLastTelemTick{false};
     TickType_t lastTelemTick{0U};
     std::uint32_t lastTelemDtMs{0U};
+    bool telemLineActive{false};
 };
+
+static_assert(std::is_trivially_copyable_v<ConsoleState>,
+              "ConsoleState must remain trivially copyable for in-place zeroing");
 
 // Keep large buffers off the task stack to prevent stack overflow during vsnprintf.
 ConsoleState gConsoleState{};
 char gPrintBuf[printBufLen]{};
+
+void resetConsoleState(ConsoleState& state) {
+    std::memset(&state, 0, sizeof(state));
+    state.mode = PrintMode::Live;
+}
 
 void consoleWrite(const char* str, std::size_t len) {
     if (len == 0U) {
@@ -98,6 +110,20 @@ void consoleWrite(const char* str, std::size_t len) {
         static_cast<std::uint16_t>(len),
         100U
     );
+}
+
+void consoleWrite(std::string_view str) {
+    consoleWrite(str.data(), str.size());
+}
+
+void clearPromptAndTelemLine(ConsoleState& state) {
+    if (state.telemLineActive) {
+        // Clear prompt line, move cursor up 1 row, clear live telemetry line.
+        consoleWrite("\r\x1b[2K\x1b[1A\r\x1b[2K");
+        state.telemLineActive = false;
+    } else {
+        consoleWrite("\r\x1b[2K");
+    }
 }
 
 void consolePrintf(const char* fmt, ...) {
@@ -171,16 +197,17 @@ void printHelp(const ConsoleState& state) {
     );
     consolePrintf(
         "  Telemetry & Diagnostics:\r\n"
-        "    logs [n] | log [n]    Show last n telemetry logs (max %u, default all)\r\n"
+        "    logs [n|all] | log    Show last n telemetry logs (default %u, max %u)\r\n"
         "    clear                 Clear stored telemetry logs\r\n"
         "    stats                 Print USART6 link & task statistics\r\n"
         "    last                  Print link stats + most recent telemetry\r\n"
         "\r\n",
+        static_cast<unsigned>(defaultLogPrintCount),
         static_cast<unsigned>(telemLogCapacity)
     );
     consolePrintf(
         "  Display Modes & Help:\r\n"
-        "    live | telem          Print all incoming telemetry and acks\r\n"
+        "    live | telem          Overwrite single-line live telemetry and print acks\r\n"
         "    cmd  | quiet          Pause live telemetry prints (still prints acks)\r\n"
         "    silent | none         Suppress all async RX prints\r\n"
         "    Up / Down             Recall previous commands\r\n"
@@ -189,9 +216,9 @@ void printHelp(const ConsoleState& state) {
     printDivider();
 }
 
-void printTelemetryLine(const char* prefix, const cubeSatLink::TelemetryPayload& t) {
+void printTelemetryFields(const char* prefix, const cubeSatLink::TelemetryPayload& t) {
     consolePrintf(
-        "%s mode=%u(%s) pitch=%d roll=%d yaw=%d ldr=[%u,%u,%u,%u,%u,%u,%u,%u]\r\n",
+        "%s mode=%u(%s) pitch=%d roll=%d yaw=%d ldr=[%u,%u,%u,%u,%u,%u,%u,%u]",
         prefix,
         static_cast<unsigned>(t.mode),
         satModeName(t.mode),
@@ -207,6 +234,11 @@ void printTelemetryLine(const char* prefix, const cubeSatLink::TelemetryPayload&
         static_cast<unsigned>(t.ldrFront[6]),
         static_cast<unsigned>(t.ldrFront[7])
     );
+}
+
+void printTelemetryLine(const char* prefix, const cubeSatLink::TelemetryPayload& t) {
+    printTelemetryFields(prefix, t);
+    consoleWrite("\r\n");
 }
 
 bool parseLong(const char* token, long& outVal) {
@@ -279,9 +311,15 @@ void printTelemetryLogs(const ConsoleState& state, std::size_t maxEntries) {
     const std::size_t startIdx =
         (state.logHead + telemLogCapacity - count) % telemLogCapacity;
 
-    consolePrintf("Telemetry Logs (showing %u of %u stored):\r\n",
-                  static_cast<unsigned>(count),
-                  static_cast<unsigned>(state.logCount));
+    if (count < state.logCount) {
+        consolePrintf("Telemetry Logs (showing last %u of %u stored; use 'logs <n>' or 'logs all'):\r\n",
+                      static_cast<unsigned>(count),
+                      static_cast<unsigned>(state.logCount));
+    } else {
+        consolePrintf("Telemetry Logs (showing %u of %u stored):\r\n",
+                      static_cast<unsigned>(count),
+                      static_cast<unsigned>(state.logCount));
+    }
 
     for (std::size_t i = 0U; i < count; ++i) {
         const TelemetryLogEntry& entry = state.logRing[(startIdx + i) % telemLogCapacity];
@@ -428,14 +466,24 @@ void executeCommandLine(ConsoleState& state) {
     } else if (std::strcmp(argv[0], "stats") == 0) {
         printLinkStats(state);
     } else if (std::strcmp(argv[0], "logs") == 0 || std::strcmp(argv[0], "log") == 0) {
-        std::size_t count = state.logCount;
+        std::size_t count = defaultLogPrintCount;
         if (argc == 2U) {
-            long n = 0;
-            if (!parseLong(argv[1], n) || n <= 0) {
-                consolePrintf("Invalid log count.\r\n");
-                return;
+            for (char* c = argv[1]; *c != '\0'; ++c) {
+                *c = static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
             }
-            count = static_cast<std::size_t>(n);
+            if (std::strcmp(argv[1], "all") == 0) {
+                count = state.logCount;
+            } else {
+                long n = 0;
+                if (!parseLong(argv[1], n) || n <= 0) {
+                    consolePrintf("Invalid log count (use a positive number or 'all').\r\n");
+                    return;
+                }
+                count = static_cast<std::size_t>(n);
+            }
+        } else if (argc > 2U) {
+            consolePrintf("Usage: logs [n|all]\r\n");
+            return;
         }
         printTelemetryLogs(state, count);
     } else if (std::strcmp(argv[0], "clear") == 0) {
@@ -566,6 +614,10 @@ void processConsoleByte(ConsoleState& state, ConsoleRxByte input) {
     if (ch == '\r' || ch == '\n') {
         state.ignoreLfAfterCr = ch == '\r';
         state.escState = 0U;
+        if (state.telemLineActive) {
+            clearPromptAndTelemLine(state);
+            printPrompt(state);
+        }
         consoleWrite("\r\n", 2U);
         if (state.discardLine) {
             consolePrintf("Console input lost or too long. Re-enter command.\r\n");
@@ -651,7 +703,8 @@ void drainConsoleInput(ConsoleState& state) {
 void drainLinkRx(ConsoleState& state) {
     // Explicit diagnostic replies remain visible even with periodic telemetry silenced.
     while (const auto result = gsCommsTask::receiveCommandResult(0)) {
-        consolePrintf("\r\x1b[2K[RESULT] cmd=0x%02X %s\r\n", static_cast<unsigned>((*result)[0]),
+        clearPromptAndTelemLine(state);
+        consolePrintf("[RESULT] cmd=0x%02X %s\r\n", static_cast<unsigned>((*result)[0]),
                       (*result)[1] == static_cast<std::uint8_t>(cubeSatLink::Result::Accepted) ? "accepted" : "rejected");
         printPrompt(state);
     }
@@ -663,7 +716,8 @@ void drainLinkRx(ConsoleState& state) {
         constexpr const char* policies[]{"Staggered", "CurrentBudget"};
         constexpr const char* powerFaults[]{"None", "ActivityTimeout"};
         const auto name = [](std::uint8_t value, const auto& names) { return value < std::size(names) ? names[value] : "Unknown"; };
-        consolePrintf("\r\x1b[2K[STATUS] mode=%s sampled_ms=%lu generation=%lu (commanded, not measured)\r\n",
+        clearPromptAndTelemLine(state);
+        consolePrintf("[STATUS] mode=%s sampled_ms=%lu generation=%lu (commanded, not measured)\r\n",
                       satModeName(s.mode), static_cast<unsigned long>(s.capturedAtMs), static_cast<unsigned long>(s.modeGeneration));
         consolePrintf("  wheel=%s fault=%s duty=%d permille ready=%u waiting=%u expired=%u denied=%u\r\n",
                       name(s.wheelState, wheelStates), name(s.wheelFault, faults), static_cast<int>(s.wheelDutyPermille),
@@ -692,8 +746,9 @@ void drainLinkRx(ConsoleState& state) {
     while (auto ack = gsCommsTask::receiveAck(0U)) {
         HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
         if (state.mode != PrintMode::Silent) {
+            clearPromptAndTelemLine(state);
             consolePrintf(
-                "\r\x1b[2K[ACK] cmd=0x%02X arg0=%u arg1=%d\r\n",
+                "[ACK] cmd=0x%02X arg0=%u arg1=%d\r\n",
                 static_cast<unsigned>(ack->cmdId),
                 static_cast<unsigned>(ack->arg0),
                 static_cast<int>(ack->arg1)
@@ -718,7 +773,8 @@ void drainLinkRx(ConsoleState& state) {
                 static_cast<std::uint32_t>((nowTick - state.modeSentTick) * portTICK_PERIOD_MS);
             state.modePending = false;
             if (state.mode != PrintMode::Silent) {
-                consolePrintf("\r\x1b[2K[MODE] Transitioned to %s in %lu ms\r\n",
+                clearPromptAndTelemLine(state);
+                consolePrintf("[MODE] Transitioned to %s in %lu ms\r\n",
                               satModeName(telem->mode), static_cast<unsigned long>(latencyMs));
                 printPrompt(state);
             }
@@ -729,19 +785,25 @@ void drainLinkRx(ConsoleState& state) {
             const std::uint32_t dtMs = state.lastTelemDtMs;
             const std::uint32_t hzTenths =
                 (dtMs > 0U) ? ((10000U + (dtMs / 2U)) / dtMs) : 0U;
-            consolePrintf("\r\x1b[2K[TELEM #%lu dt=%lums %lu.%luHz]",
+            clearPromptAndTelemLine(state);
+            // Disable terminal auto-wrap (DECAWM) so narrow terminals clip rather than wrapping
+            // onto a second row, keeping cursor-up overwrite strictly single-line.
+            consoleWrite("\x1b[?7l");
+            consolePrintf("[TELEM #%lu dt=%lums %lu.%luHz]",
                           static_cast<unsigned long>(s.rxTelem),
                           static_cast<unsigned long>(dtMs),
                           static_cast<unsigned long>(hzTenths / 10U),
                           static_cast<unsigned long>(hzTenths % 10U));
-            printTelemetryLine("", *telem);
+            printTelemetryFields("", *telem);
+            consoleWrite("\x1b[?7h\r\n");
+            state.telemLineActive = true;
             printPrompt(state);
         }
     }
 }
 
 void runGroundStation(void*) {
-    gConsoleState = ConsoleState{};
+    resetConsoleState(gConsoleState);
     // discard bytes received before the console task and its queue are ready.
     __HAL_UART_CLEAR_OREFLAG(&huart2);
     if (HAL_UART_Receive_IT(&huart2, &gConsoleRxByte, 1U) != HAL_OK) {
