@@ -1,8 +1,18 @@
+/**
+ * @file CubeSatLink.cpp
+ * @brief Packet encoder and incremental CRC-verified frame parser implementation.
+ */
 #include "CubeSatLink.h"
 #include <array>
 #include <cstring>
 
 namespace cubeSatLink {
+namespace {
+
+// Type and length bytes precede the payload and are included in the frame CRC.
+constexpr std::size_t crcHeaderLen = headerLen - 1U;
+
+} // namespace
 
 void FrameParser::reset() noexcept {
     mState = State::Idle;
@@ -35,7 +45,8 @@ std::size_t encodePacket(
         std::memcpy(outBuf.data() + headerLen, payload.data(), payloadLen);
     }
 
-    const std::uint16_t crc = crc16Ccitt(outBuf.subspan(1U, 2U + payloadLen));
+    // CRC covers [type][len][payload] in big-endian byte order.
+    const std::uint16_t crc = crc16Ccitt(outBuf.subspan(1U, crcHeaderLen + payloadLen));
     outBuf[headerLen + payloadLen]      = static_cast<std::byte>((crc >> 8) & 0xFFU);
     outBuf[headerLen + payloadLen + 1U] = static_cast<std::byte>(crc & 0xFFU);
 
@@ -69,6 +80,7 @@ std::optional<DecodedPacket> FrameParser::feed(
 
         case State::WaitLen:
             if (raw > maxPayloadLen) {
+                // If this byte is itself a start delimiter, resync immediately without dropping it.
                 mState = (raw == startByte) ? State::WaitType : State::Idle;
             } else {
                 mLen = raw;
@@ -93,15 +105,16 @@ std::optional<DecodedPacket> FrameParser::feed(
             mRxCrc |= static_cast<std::uint16_t>(raw);
             mState = State::Idle;
 
-            std::array<std::byte, 2U + maxPayloadLen> crcBuf{};
+            // Verify big-endian CRC over [type][len][payload] before sending the packet.
+            std::array<std::byte, crcHeaderLen + maxPayloadLen> crcBuf{};
             crcBuf[0] = static_cast<std::byte>(mType);
             crcBuf[1] = static_cast<std::byte>(mLen);
             if (mLen > 0U) {
-                std::memcpy(crcBuf.data() + 2U, mPayload.data(), mLen);
+                std::memcpy(crcBuf.data() + crcHeaderLen, mPayload.data(), mLen);
             }
 
             const std::uint16_t calcCrc =
-                crc16Ccitt(std::span<const std::byte>{crcBuf.data(), 2U + mLen});
+                crc16Ccitt(std::span<const std::byte>{crcBuf.data(), crcHeaderLen + mLen});
 
             if (calcCrc == mRxCrc) {
                 DecodedPacket pkt{};

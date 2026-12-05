@@ -1,3 +1,7 @@
+/**
+ * @file CubeSatLink_uart.h
+ * @brief FreeRTOS + STM32 HAL UART transport wrapper for CubeSatLink frames.
+ */
 #pragma once
 
 #include "CubeSatLink.h"
@@ -18,18 +22,18 @@
 namespace cubeSatLink {
 
 /**
- * @brief UART transport wrapper for STM32 HAL + FreeRTOS.
+ * @brief UART wrapper for STM32 HAL + FreeRTOS.
  *
  * Queues incoming bytes with their ISR arrival ticks,
- * feeds a FrameParser state machine on pollRx(), and transmits framed packets
- * with optional mutex protection for concurrent callers.
+ * feeds a state machine on pollRx(), and transmits framed packets
+ * with mutex protection for concurrent callers.
  */
 class UartLink {
 public:
     static constexpr std::size_t rxQueueCapacity = 256U;
 
     /**
-     * @param huart        HAL UART handle (defaults to USART1 handle `huart1`).
+     * @param huart      HAL UART handle
      * @param useTxMutex Create a FreeRTOS mutex if multiple tasks may transmit.
      */
     explicit UartLink(UART_HandleTypeDef& huart = huart1, bool useTxMutex = true) noexcept;
@@ -76,7 +80,7 @@ public:
     ) noexcept;
 
     /**
-     * @brief Encodes a trivially copyable payload struct and transmits it over UART.
+     * @brief Encodes a payload struct and transmits it over UART.
      */
     template <typename T>
     [[nodiscard]] bool sendStruct(
@@ -106,6 +110,10 @@ public:
         std::uint32_t frameTimeoutTicks
     ) noexcept;
 
+    /** 
+     * @brief Returns the cumulative count of UART RX errors and queue overflows.
+     * Used for telemetry statistics.
+     */
     [[nodiscard]] std::uint32_t rxErrorCount() const noexcept;
 
 private:
@@ -113,22 +121,22 @@ private:
     void unlockTx() noexcept;
 
     UART_HandleTypeDef& mHuart;
-    bool mUseTxMutex{true};
-    std::byte mRxByte{};
+    bool                mUseTxMutex{true};
+    std::byte           mRxByte{};
 
     struct RxRecord {
         std::uint32_t arrivalTick;
-        std::byte byte;
-        bool discontinuity;
+        std::byte     byte;
+        bool          discontinuity;
     };
 
-    StaticQueue_t mRxQueueControl{};
+    StaticQueue_t                                                mRxQueueControl{};
     std::array<std::uint8_t, rxQueueCapacity * sizeof(RxRecord)> mRxStorage{};
-    QueueHandle_t mRxQueue{nullptr};
-    bool mRxDiscontinuity{}; // Written by the UART ISR after initialization.
-    SemaphoreHandle_t mTxMutex{nullptr};
-    FrameParser mParser{};
-    std::atomic<std::uint32_t> mRxErrorCount{0U};
+    QueueHandle_t                                                mRxQueue{nullptr};
+    bool                                                         mRxDiscontinuity{}; // Written by the UART ISR after initialization.
+    SemaphoreHandle_t                                            mTxMutex{nullptr};
+    FrameParser                                                  mParser{};
+    std::atomic<std::uint32_t>                                   mRxErrorCount{0U};
 };
 
 } // namespace cubeSatLink

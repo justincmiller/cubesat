@@ -1,3 +1,7 @@
+/**
+ * @file CubeSatLink.h
+ * @brief Packet framing, CRC-16/CCITT-FALSE calculation, and byte-stream parser.
+ */
 #pragma once
 
 #include "CubeSatLink_defs.h"
@@ -8,6 +12,9 @@
 
 namespace cubeSatLink {
 
+/**
+ * @brief Computes CRC-16/CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF).
+ */
 constexpr std::uint16_t crc16Ccitt(std::span<const std::byte> data) noexcept {
     std::uint16_t crc = 0xFFFFU;
     for (std::byte b : data) {
@@ -23,12 +30,19 @@ constexpr std::uint16_t crc16Ccitt(std::span<const std::byte> data) noexcept {
     return crc;
 }
 
+/**
+ * @brief Encodes a frame as [startByte][type][len][payload...][crcHi][crcLo].
+ * @return Total frame byte length, or 0 if payload exceeds maxPayloadLen or outBuf is too small.
+ */
 std::size_t encodePacket(
     MsgType type,
     std::span<const std::byte> payload,
     std::span<std::byte> outBuf
 ) noexcept;
 
+/**
+ * @brief Encodes a trivially copyable payload object into a framed packet.
+ */
 template <typename T>
 std::size_t encodeStruct(
     MsgType type,
@@ -40,6 +54,9 @@ std::size_t encodeStruct(
     return encodePacket(type, std::span<const std::byte>{bytes, sizeof(T)}, outBuf);
 }
 
+/**
+ * @brief Incremental state machine that extracts CRC-verified packets from an incoming byte stream.
+ */
 class FrameParser {
 public:
     enum class State : std::uint8_t {
@@ -51,8 +68,13 @@ public:
         ReadCrcLo,
     };
 
+    /** @brief Resets the parser to Idle and clears partial frame state. */
     void reset() noexcept;
 
+    /**
+     * @brief Feeds one received byte into the parser, resetting partial frames if timeoutTicks elapsed.
+     * @return A complete DecodedPacket when a valid CRC frame finishes, or std::nullopt otherwise.
+     */
     std::optional<DecodedPacket> feed(
         std::byte byte,
         std::uint32_t nowTicks,
@@ -60,12 +82,12 @@ public:
     ) noexcept;
 
 private:
-    State mState{State::Idle};
-    MsgType mType{MsgType::Telemetry};
-    std::uint8_t mLen{0U};
-    std::uint8_t mIdx{0U};
-    std::uint16_t mRxCrc{0U};
-    std::uint32_t mLastByteTick{0U};
+    State                                mState{State::Idle};
+    MsgType                              mType{MsgType::Telemetry};
+    std::uint8_t                         mLen{0U};
+    std::uint8_t                         mIdx{0U};
+    std::uint16_t                        mRxCrc{0U};
+    std::uint32_t                        mLastByteTick{0U};
     std::array<std::byte, maxPayloadLen> mPayload{};
 };
 

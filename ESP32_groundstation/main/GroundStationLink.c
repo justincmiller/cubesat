@@ -2,13 +2,9 @@
  * @file GroundStationLink.c
  * @brief ESP32 Ground-Station UDP <-> UART2 transparent bridge firmware.
  *
- * @details
- * Configures the ESP32 as a Wi-Fi Station (STA) that connects to the CubeSat
- * SoftAP (`CubeSat_UDP_AP`). Once connected, two FreeRTOS tasks bidirectionally
- * bridge raw byte streams between UDP port @ref UDP_PORT and UART2 (connected to
- * the ground-station STM32 Nucleo). Sends periodic peer-registration probes so
- * the CubeSat ESP32 learns this station's IP/port even before uplink commands
- * are transmitted.
+ * Connects to the CubeSat SoftAP in STA mode, forwards raw byte streams
+ * between UDP and UART2 (ground-station STM32), and sends periodic peer probes
+ * so downlink telemetry begins even before uplink commands are transmitted.
  */
 
 #include <stdbool.h>
@@ -27,62 +23,29 @@
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
 
-/* ============================================================================
- * Configuration Macros
- * ========================================================================== */
+#define WIFI_SSID          "CubeSat_UDP_AP"
+#define WIFI_PASS          "cubesat123"     // Empty string selects open auth.
+#define CUBESAT_AP_IP      "192.168.4.1"
+#define UDP_PORT           8888
+#define BUF_SIZE           512
 
-/** @name Wi-Fi Station & Network Configuration
- * @{ */
-#define WIFI_SSID          "CubeSat_UDP_AP" /**< Target CubeSat SoftAP SSID. */
-#define WIFI_PASS          "cubesat123"     /**< WPA2-PSK passphrase (empty string selects open auth). */
-#define CUBESAT_AP_IP      "192.168.4.1"    /**< Static IPv4 address of the CubeSat SoftAP. */
-#define UDP_PORT           8888             /**< UDP port used for uplink and downlink datagrams. */
-#define BUF_SIZE           512              /**< Transfer buffer size in bytes for UDP and UART. */
-/** @} */
+#define ENABLE_RX_HEXDUMP  1                // 1 to log packet hex dumps, 0 to disable.
+#define HEXDUMP_MAX_BYTES  64
 
-/** @name Debug Hex-Dump Configuration
- * @{ */
-/** @brief Set to 1 to log received UDP/UART packets as hex dumps, or 0 to disable. */
-#define ENABLE_RX_HEXDUMP  1
-#define HEXDUMP_MAX_BYTES  64               /**< Maximum number of bytes printed per hex dump. */
-/** @} */
+#define UART_PORT_NUM      UART_NUM_2
+#define UART_BAUD_RATE     115200
+#define UART_TX_PIN        GPIO_NUM_17
+#define UART_RX_PIN        GPIO_NUM_16
 
-/** @name UART2 Hardware Configuration
- * @{ */
-#define UART_PORT_NUM      UART_NUM_2       /**< ESP-IDF UART peripheral connected to STM32. */
-#define UART_BAUD_RATE     115200           /**< UART2 baud rate in bps. */
-#define UART_TX_PIN        GPIO_NUM_17      /**< GPIO pin mapped to UART2 TX. */
-#define UART_RX_PIN        GPIO_NUM_16      /**< GPIO pin mapped to UART2 RX. */
-/** @} */
-
-/** @brief Event group bit indicating an active Wi-Fi STA connection with IPv4 address. */
 #define WIFI_CONNECTED_BIT BIT0
 
-/* ============================================================================
- * Module State
- * ========================================================================== */
+static const char *TAG = "GS_UDP_UART_BRIDGE";
 
-static const char *TAG = "GS_UDP_UART_BRIDGE"; /**< ESP_LOG tag for this module. */
+static EventGroupHandle_t s_wifi_event_group = NULL;
+static volatile int s_udp_sock = -1;
+static volatile TickType_t s_last_udp_rx_tick = 0;
 
-static EventGroupHandle_t s_wifi_event_group = NULL; /**< FreeRTOS event group tracking Wi-Fi connectivity. */
-static volatile int s_udp_sock = -1;                 /**< Active UDP socket descriptor (-1 when closed). */
-static volatile TickType_t s_last_udp_rx_tick = 0;   /**< FreeRTOS tick count of last received UDP packet. */
-
-/* ============================================================================
- * Helper Functions
- * ========================================================================== */
-
-/**
- * @brief Logs a byte buffer as an uppercase hexadecimal dump via ESP_LOGI.
- *
- * @details
- * Output is compiled out when @ref ENABLE_RX_HEXDUMP is 0. Buffers longer than
- * @ref HEXDUMP_MAX_BYTES are truncated with a trailing ellipsis.
- *
- * @param[in] label Descriptive prefix printed before the byte count and hex data.
- * @param[in] data  Pointer to the byte buffer to dump.
- * @param[in] len   Number of valid bytes in @p data.
- */
+/** @brief Logs a byte buffer as an uppercase hex dump (truncated at HEXDUMP_MAX_BYTES). */
 static void log_hex_dump(const char *label, const uint8_t *data, size_t len)
 {
 #if ENABLE_RX_HEXDUMP
@@ -111,13 +74,7 @@ static void log_hex_dump(const char *label, const uint8_t *data, size_t len)
 #endif
 }
 
-/**
- * @brief Initializes UART2 for communication with the ground-station STM32 Nucleo.
- *
- * @details
- * Configures 115200 8N1 with hardware flow control disabled, installs RX/TX ring
- * buffers of size `BUF_SIZE * 2`, and assigns @ref UART_TX_PIN and @ref UART_RX_PIN.
- */
+/** @brief Configures UART2 (115200 8N1, no flow control) for the STM32 link. */
 static void uart2_init(void)
 {
     uart_config_t uart_config = {
@@ -135,19 +92,7 @@ static void uart2_init(void)
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
 }
 
-/**
- * @brief ESP-IDF event handler for Wi-Fi STA and IP events.
- *
- * @details
- * Initiates connection on `WIFI_EVENT_STA_START`, clears @ref WIFI_CONNECTED_BIT
- * and schedules a reconnect on `WIFI_EVENT_STA_DISCONNECTED`, and sets
- * @ref WIFI_CONNECTED_BIT once an IPv4 address is obtained (`IP_EVENT_STA_GOT_IP`).
- *
- * @param[in] arg        Unused user argument.
- * @param[in] event_base Event base identifier (`WIFI_EVENT` or `IP_EVENT`).
- * @param[in] event_id   Specific event ID within @p event_base.
- * @param[in] event_data Event-specific payload (e.g., `ip_event_got_ip_t *`).
- */
+/** @brief Handles Wi-Fi STA connection, reconnect backoff, and IPv4 acquisition events. */
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
 {
@@ -167,14 +112,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     }
 }
 
-/**
- * @brief Initializes the Wi-Fi driver in Station (STA) mode and starts connecting.
- *
- * @details
- * Delays 1000 ms before starting the radio, creates @ref s_wifi_event_group,
- * registers @ref wifi_event_handler for Wi-Fi and IP events, configures the STA
- * credentials from @ref WIFI_SSID and @ref WIFI_PASS, and caps TX power to ~11 dBm.
- */
+/** @brief Starts Wi-Fi STA mode and connects to the CubeSat SoftAP. */
 static void wifi_init_sta(void)
 {
     /* Stagger radio startup slightly after boot/peripheral init */
@@ -212,11 +150,6 @@ static void wifi_init_sta(void)
     ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(44)); /* ~11 dBm */
 }
 
-/**
- * @brief Builds a `sockaddr_in` targeting the CubeSat SoftAP UDP endpoint.
- *
- * @return Populated IPv4 socket address for @ref CUBESAT_AP_IP on @ref UDP_PORT.
- */
 static struct sockaddr_in make_cubesat_addr(void)
 {
     struct sockaddr_in addr = {0};
@@ -226,15 +159,7 @@ static struct sockaddr_in make_cubesat_addr(void)
     return addr;
 }
 
-/**
- * @brief Sends a lightweight UDP probe packet to register with the CubeSat bridge.
- *
- * @details
- * Transmits `"hello_gs"` to @ref CUBESAT_AP_IP:@ref UDP_PORT so the CubeSat ESP32
- * latches this ground station's IP and port for downlink telemetry.
- *
- * @param[in] sock Open UDP socket descriptor used to transmit the probe.
- */
+/** @brief Sends a short UDP probe so the CubeSat ESP32 learns this station's IP/port. */
 static void send_peer_probe(int sock)
 {
     static const char probe[] = "hello_gs";
@@ -243,21 +168,7 @@ static void send_peer_probe(int sock)
     ESP_LOGI(TAG, "Sent peer registration probe to %s:%d", CUBESAT_AP_IP, UDP_PORT);
 }
 
-/* ============================================================================
- * FreeRTOS Tasks
- * ========================================================================== */
-
-/**
- * @brief FreeRTOS task that receives UDP downlink datagrams and writes them to UART2.
- *
- * @details
- * Waits for @ref WIFI_CONNECTED_BIT, binds a UDP socket on @ref UDP_PORT with a
- * 2-second receive timeout, and sends an initial peer probe. Forwards any received
- * UDP payload to UART2 and re-sends the peer probe if 5 seconds elapse without
- * downlink traffic. Tears down and reopens the socket on disconnect or error.
- *
- * @param[in] pvParameters Unused FreeRTOS task parameter.
- */
+/** @brief Receives UDP downlink datagrams, maintains peer registration, and forwards to UART2. */
 static void udp_rx_task(void *pvParameters)
 {
     (void)pvParameters;
@@ -330,16 +241,7 @@ static void udp_rx_task(void *pvParameters)
     vTaskDelete(NULL);
 }
 
-/**
- * @brief FreeRTOS task that reads UART2 uplink bytes and forwards them over UDP.
- *
- * @details
- * Polls UART2 with a 20 ms read timeout. When bytes are available, the UDP socket
- * is open, and Wi-Fi is connected (@ref WIFI_CONNECTED_BIT), transmits the raw
- * buffer to @ref CUBESAT_AP_IP:@ref UDP_PORT.
- *
- * @param[in] pvParameters Unused FreeRTOS task parameter.
- */
+/** @brief Reads UART2 uplink bytes and transmits them over UDP to the CubeSat SoftAP. */
 static void uart_tx_task(void *pvParameters)
 {
     (void)pvParameters;
@@ -359,18 +261,7 @@ static void uart_tx_task(void *pvParameters)
     vTaskDelete(NULL);
 }
 
-/* ============================================================================
- * Application Entry Point
- * ========================================================================== */
-
-/**
- * @brief ESP-IDF application entry point for the Ground Station link bridge.
- *
- * @details
- * Initializes NVS flash (erasing and re-initializing if no free pages or a new
- * NVS version is detected), initializes UART2 and the Wi-Fi STA interface, and
- * spawns @ref udp_rx_task and @ref uart_tx_task.
- */
+/** @brief Initializes NVS, UART2, Wi-Fi STA, and bridge tasks. */
 void app_main(void)
 {
     esp_err_t ret = nvs_flash_init();
@@ -386,3 +277,4 @@ void app_main(void)
     xTaskCreate(udp_rx_task, "udp_rx", 4096, NULL, 5, NULL);
     xTaskCreate(uart_tx_task, "uart_tx", 4096, NULL, 5, NULL);
 }
+

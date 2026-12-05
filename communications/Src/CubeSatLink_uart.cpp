@@ -1,3 +1,7 @@
+/**
+ * @file CubeSatLink_uart.cpp
+ * @brief FreeRTOS + STM32 HAL UART transport implementation for CubeSatLink.
+ */
 #include "CubeSatLink_uart.h"
 #include "task.h"
 
@@ -9,7 +13,9 @@ UartLink::UartLink(UART_HandleTypeDef& huart, bool useTxMutex) noexcept
 bool UartLink::init() noexcept {
     if (mRxQueue == nullptr) {
         mRxQueue = xQueueCreateStatic(rxQueueCapacity, sizeof(RxRecord), mRxStorage.data(), &mRxQueueControl);
-        if (mRxQueue == nullptr) return false;
+        if (mRxQueue == nullptr) {
+            return false;
+        }
     } else {
         xQueueReset(mRxQueue);
     }
@@ -39,10 +45,17 @@ void UartLink::onRxIsr(UART_HandleTypeDef* huart) noexcept {
         return;
     }
 
-    const RxRecord record{static_cast<std::uint32_t>(xTaskGetTickCountFromISR()), mRxByte, mRxDiscontinuity};
+    const RxRecord record{
+        static_cast<std::uint32_t>(xTaskGetTickCountFromISR()),
+        mRxByte,
+        mRxDiscontinuity
+    };
     BaseType_t higherPriorityTaskWoken = pdFALSE;
+    // Latch overflow discontinuity so the next successfully enqueued byte resets FrameParser.
     mRxDiscontinuity = xQueueSendFromISR(mRxQueue, &record, &higherPriorityTaskWoken) != pdPASS;
-    if (mRxDiscontinuity) mRxErrorCount.fetch_add(1U, std::memory_order_relaxed);
+    if (mRxDiscontinuity) {
+        mRxErrorCount.fetch_add(1U, std::memory_order_relaxed);
+    }
 
     // Re-arm immediately for the next incoming byte on this UART peripheral.
     (void)HAL_UART_Receive_IT(&mHuart, reinterpret_cast<std::uint8_t*>(&mRxByte), 1U);
@@ -56,7 +69,6 @@ void UartLink::onErrorIsr(UART_HandleTypeDef* huart) noexcept {
     }
 
     mRxErrorCount.fetch_add(1U, std::memory_order_relaxed);
-
     mRxDiscontinuity = true;
 
     // Reading SR then DR clears ORE/FE/NE/PE on STM32F4 before re-arming RX.
@@ -123,13 +135,22 @@ std::optional<DecodedPacket> UartLink::waitRx(
     TickType_t waitTicks,
     std::uint32_t frameTimeoutTicks
 ) noexcept {
-    if (mRxQueue == nullptr) return std::nullopt;
+    if (mRxQueue == nullptr) {
+        return std::nullopt;
+    }
 
     RxRecord record{};
+    // Bound each call to one queue capacity so continuous ISR traffic cannot starve the caller.
     for (std::size_t i = 0; i < rxQueueCapacity; ++i) {
-        if (xQueueReceive(mRxQueue, &record, i == 0 ? waitTicks : 0U) != pdPASS) break;
-        if (record.discontinuity) mParser.reset();
-        if (auto packet = mParser.feed(record.byte, record.arrivalTick, frameTimeoutTicks)) return packet;
+        if (xQueueReceive(mRxQueue, &record, i == 0 ? waitTicks : 0U) != pdPASS) {
+            break;
+        }
+        if (record.discontinuity) {
+            mParser.reset();
+        }
+        if (auto packet = mParser.feed(record.byte, record.arrivalTick, frameTimeoutTicks)) {
+            return packet;
+        }
     }
     return std::nullopt;
 }

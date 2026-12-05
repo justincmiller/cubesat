@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Initializes the Ground Station communications task, queues, and USART1 link.
+ * @brief Initializes the Ground Station communications task, queues, and USART6 link.
  * @note Call once after osKernelInitialize() and before osKernelStart().
  */
 void GsCommsTask_Init(void);
@@ -34,8 +34,8 @@ void GsCommsTask_OnUartError(UART_HandleTypeDef* huart);
 
 #ifdef __cplusplus
 
-#include "CubeSatLink_defs.h"
 #include "ActuatorDiagnostics.hpp"
+#include "CubeSatLink_defs.h"
 #include "FreeRTOS.h"
 
 #include <cstdint>
@@ -44,28 +44,47 @@ void GsCommsTask_OnUartError(UART_HandleTypeDef* huart);
 namespace gsCommsTask {
 
 /**
- * @brief Runtime diagnostics snapshot for the Ground Station USART1 link.
+ * @brief Runtime diagnostics snapshot for the Ground Station USART6 link.
  */
 struct Stats {
-    std::uint32_t rxTelem{0U};               ///< Total valid Telemetry packets received.
-    std::uint32_t rxAcks{0U};                ///< Total valid Ack packets received.
-    std::uint32_t rxDropped{0U};             ///< Received packets dropped due to full queues.
-    std::uint32_t rxIgnoredPkts{0U};        ///< Packets ignored due to unexpected type or length.
-    std::uint32_t txCmds{0U};                ///< Commands transmitted successfully.
-    std::uint32_t txFailed{0U};              ///< Commands that failed to transmit.
-    std::uint32_t uartErrors{0U};            ///< HAL UART RX error interrupts observed.
+    std::uint32_t rxTelem{0U};             ///< Total valid Telemetry packets received.
+    std::uint32_t rxAcks{0U};              ///< Total valid Ack packets received.
+    std::uint32_t rxDropped{0U};           ///< Received packets dropped due to full queues.
+    std::uint32_t rxIgnoredPkts{0U};       ///< Packets ignored due to unexpected type or length.
+    std::uint32_t txCmds{0U};              ///< Commands transmitted successfully.
+    std::uint32_t txFailed{0U};            ///< Commands that failed to transmit.
+    std::uint32_t uartErrors{0U};          ///< HAL UART RX error interrupts observed.
     std::uint32_t stackHighWaterWords{0U}; ///< Minimum remaining comms task stack (words).
 };
 
 /**
- * @brief Enqueues a CommandPayload to be transmitted over USART1 to the CubeSat.
+ * @brief Enqueues a CommandPayload to be transmitted over USART6 to the CubeSat.
  * @param cmd Command payload to send.
  * @return true if queued, false if the TX queue is full or not initialized.
  */
 [[nodiscard]] bool sendCommand(const cubeSatLink::CommandPayload& cmd) noexcept;
+
+/**
+ * @brief Sends a frame with an inverted CRC byte. Used for testing.
+ * @return true if the comms task is initialized and the request was latched.
+ */
 [[nodiscard]] bool sendCorruptedFrame() noexcept;
-[[nodiscard]] std::optional<cubeSatLink::ActuatorDiagnostics> receiveActuatorStatus(TickType_t timeoutTicks = 0) noexcept;
-[[nodiscard]] std::optional<cubeSatLink::CommandResultPayload> receiveCommandResult(TickType_t timeoutTicks = 0) noexcept;
+
+/**
+ * @brief Pops the latest decoded ActuatorDiagnostics snapshot, if available.
+ * @param timeoutTicks Maximum FreeRTOS ticks to wait (0 = non-blocking).
+ */
+[[nodiscard]] std::optional<cubeSatLink::ActuatorDiagnostics> receiveActuatorStatus(
+    TickType_t timeoutTicks = 0U
+) noexcept;
+
+/**
+ * @brief Pops the next received CommandResultPayload from the result queue.
+ * @param timeoutTicks Maximum FreeRTOS ticks to wait (0 = non-blocking).
+ */
+[[nodiscard]] std::optional<cubeSatLink::CommandResultPayload> receiveCommandResult(
+    TickType_t timeoutTicks = 0U
+) noexcept;
 
 /**
  * @brief Pops the next received TelemetryPayload from the RX telemetry queue.
@@ -90,4 +109,5 @@ struct Stats {
 
 } // namespace gsCommsTask
 
-#endif
+#endif // __cplusplus
+
