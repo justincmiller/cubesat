@@ -18,7 +18,7 @@ struct Sample {
 };
 
 struct Diagnostic {
-    const char *stage;
+    const char* stage;
     std::uint8_t whoAmI68;
     std::uint8_t whoAmI69;
     std::uint32_t i2cError;
@@ -35,15 +35,15 @@ struct EulerAnglesCdeg {
 /// Converts a WXYZ signed-Q30 quaternion into aerospace ZYX Euler angles in centidegrees.
 /// Returns false and clears `out` if the quaternion has near-zero norm or non-finite values.
 [[nodiscard]] bool quaternionQ30ToEulerCdeg(const std::array<std::int32_t, 4>& q30,
-                                            EulerAnglesCdeg& out);
+    EulerAnglesCdeg& out);
 
 // Called once by Controller_Init before the scheduler starts.
 void init();
 
 // Called by tasks. Copies a fresh sample on success and clears the output otherwise.
-[[nodiscard]] bool readLatest(Sample &sample);
+[[nodiscard]] bool readLatest(Sample& sample);
 
 // Copies the latest bring-up / runtime diagnostic state.
-void getDiagnostic(Diagnostic &diag);
+void getDiagnostic(Diagnostic& diag);
 
 } // namespace imu

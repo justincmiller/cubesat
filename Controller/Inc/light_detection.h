@@ -8,8 +8,9 @@ struct Sample {
     RawLightFrame raw{};
     LightEstimate estimate{};
 };
-void init(); // once, before scheduler startup
+
+void init();                 // once, before scheduler startup
 void setActive(bool active); // controller task only; repeated values are harmless
 // Nonblocking copy. Clears output on inactive, invalid or stale data.
 [[nodiscard]] bool readLatest(Sample& sample);
-}
+} // namespace light

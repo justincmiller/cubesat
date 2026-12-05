@@ -27,7 +27,9 @@ TaskHandle_t adcOwner;
 constexpr std::uint32_t adcComplete = 1, adcFault = 2;
 
 void notifyAdc(ADC_HandleTypeDef* adc, std::uint32_t flags) {
-    if (adc != &hadc1 || adcOwner == nullptr) return;
+    if (adc != &hadc1 || adcOwner == nullptr) {
+        return;
+    }
     BaseType_t woken = pdFALSE;
     xTaskNotifyFromISR(adcOwner, flags, eSetBits, &woken);
     portYIELD_FROM_ISR(woken);
@@ -40,19 +42,23 @@ void stopAdc() {
 }
 
 bool acquireFrame(light::RawLightFrame& frame) {
+    // Clear stale ADC notifications before arming DMA.
     std::uint32_t ignored;
     xTaskNotifyWait(0, UINT32_MAX, &ignored, 0);
     if (HAL_ADC_Start_DMA(&hadc1, reinterpret_cast<std::uint32_t*>(dmaBuffer.data()),
-                          light::ChannelCount) != HAL_OK) {
+            light::ChannelCount) != HAL_OK) {
         stopAdc();
         return false;
     }
 
     std::uint32_t flags = 0;
     const bool ready = xTaskNotifyWait(0, UINT32_MAX, &flags, pdMS_TO_TICKS(5)) == pdTRUE;
+    // Stop DMA on every path before the task reads the completed buffer.
     stopAdc();
     frame = {};
-    if (!ready || flags != adcComplete || HAL_ADC_GetError(&hadc1) != HAL_ADC_ERROR_NONE) return false;
+    if (!ready || flags != adcComplete || HAL_ADC_GetError(&hadc1) != HAL_ADC_ERROR_NONE) {
+        return false;
+    }
     frame.counts = dmaBuffer;
     frame.presentMask = CUBESAT_LIGHT_TOP ? 0xff : light::requiredChannels;
     return true;
@@ -62,7 +68,8 @@ void run(void*) {
     adcOwner = xTaskGetCurrentTaskHandle();
     MX_ADC1_Init();
     light::LightProcessor processor;
-    std::uint32_t sequence = 0, previousGeneration = UINT32_MAX;
+    std::uint32_t sequence = 0;
+    std::uint32_t previousGeneration = UINT32_MAX;
     auto wake = xTaskGetTickCount();
     for (;;) {
         taskENTER_CRITICAL();
@@ -71,12 +78,14 @@ void run(void*) {
         taskEXIT_CRITICAL();
         if (!enabled) {
             processor.reset();
-            // Resume is latched by FreeRTOS even if it occurs before this take.
+            // Use a separate semaphore so a mode wakeup cannot look like DMA completion.
             xSemaphoreTake(wakeSignal, portMAX_DELAY);
             wake = xTaskGetTickCount();
             continue;
         }
-        if (epoch != previousGeneration) processor.reset();
+        if (epoch != previousGeneration) {
+            processor.reset();
+        }
         previousGeneration = epoch;
         light::Sample sample{};
         sample.capturedAtMs = HAL_GetTick();
@@ -84,39 +93,56 @@ void run(void*) {
         if (acquired) {
             sample.estimate = processor.process(sample.raw);
             sample.sequence = ++sequence;
-        } else processor.reset();
+        } else {
+            processor.reset();
+        }
         taskENTER_CRITICAL();
-        if (active && generation == epoch && acquired && light::isFresh(HAL_GetTick(), sample.capturedAtMs))
+        if (active && generation == epoch && acquired && light::isFresh(HAL_GetTick(), sample.capturedAtMs)) {
             xQueueOverwrite(samples, &sample);
-        else xQueueReset(samples);
+        } else {
+            xQueueReset(samples);
+        }
         taskEXIT_CRITICAL();
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }
 }
-}
+} // namespace
+
 namespace light {
 void init() {
     wakeSignal = xSemaphoreCreateBinaryStatic(&wakeControl);
     samples = xQueueCreateStatic(1, sizeof(Sample), queueStorage, &queueControl);
     sensorTask = xTaskCreateStatic(run, "light", stackWords, nullptr, 26, taskStack, &taskControl);
-    if (!samples || !sensorTask) Error_Handler();
+    if (!samples || !sensorTask) {
+        Error_Handler();
+    }
 }
+
 void setActive(bool enabled) {
     taskENTER_CRITICAL();
     const bool changed = active != enabled;
-    if (changed) { active = enabled; ++generation; xQueueReset(samples); }
+    if (changed) {
+        active = enabled;
+        ++generation;
+        xQueueReset(samples);
+    }
     taskEXIT_CRITICAL();
-    if (changed && enabled) xSemaphoreGive(wakeSignal);
+    if (changed && enabled) {
+        xSemaphoreGive(wakeSignal);
+    }
 }
+
 bool readLatest(Sample& sample) {
     taskENTER_CRITICAL();
     const bool ok = active && xQueuePeek(samples, &sample, 0) == pdPASS &&
-                    sample.estimate.valid && isFresh(HAL_GetTick(), sample.capturedAtMs);
+        sample.estimate.valid && isFresh(HAL_GetTick(), sample.capturedAtMs);
     taskEXIT_CRITICAL();
-    if (!ok) sample = {};
+    if (!ok) {
+        sample = {};
+    }
     return ok;
 }
-}
+} // namespace light
 
 extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc) {
     notifyAdc(adc, adcComplete);

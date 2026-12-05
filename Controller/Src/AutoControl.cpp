@@ -19,7 +19,7 @@ constexpr std::uint32_t restMs = 200;
 constexpr unsigned burstLimit = 5;
 constexpr std::uint32_t alignmentDwellMs = 300;
 constexpr std::uint32_t displacementDwellMs = 200;
-}
+} // namespace
 
 void AutoYawControl::reset() noexcept {
     mBurstStartedAtMs.reset();
@@ -35,10 +35,12 @@ void AutoYawControl::reset() noexcept {
 }
 
 AutoYawDecision AutoYawControl::step(const light::Sample* input, std::uint32_t nowMs,
-                                    std::optional<std::uint32_t> driveStartedAtMs,
-                                    const YawRateSample* yawRate) noexcept {
+    std::optional<std::uint32_t> driveStartedAtMs,
+    const YawRateSample* yawRate) noexcept {
     using light::Direction;
-    if (mBudgetExhausted) return {AutoYawState::BudgetExhausted, {}};
+    if (mBudgetExhausted) {
+        return {AutoYawState::BudgetExhausted, {}};
+    }
     AutoYawDecision decision;
     int duty = 0;
     bool opticalAligned = false;
@@ -57,9 +59,13 @@ AutoYawDecision AutoYawControl::step(const light::Sample* input, std::uint32_t n
         }
         const auto& estimate = input->estimate;
         switch (estimate.coarseDirection) {
-        case Direction::Left: duty = -coarseDutyPermille; break;
+        case Direction::Left:
+            duty = -coarseDutyPermille;
+            break;
         case Direction::Right:
-        case Direction::Rear: duty = coarseDutyPermille; break;
+        case Direction::Rear:
+            duty = coarseDutyPermille;
+            break;
         case Direction::Front:
             if (estimate.frontUsable) {
                 const int error = estimate.horizontalPermille;
@@ -75,20 +81,25 @@ AutoYawDecision AutoYawControl::step(const light::Sample* input, std::uint32_t n
                     const auto measuredRate = std::clamp<std::int32_t>(yawRate->rightCdegPerSec, -200000, 200000);
                     const auto rateError = targetRate - measuredRate;
                     settled = opticalAligned && std::abs(rateError) <= settledRateCdegPerSec;
-                    if (std::abs(rateError) > settledRateCdegPerSec)
+                    if (std::abs(rateError) > settledRateCdegPerSec) {
                         duty = rateError > 0 ? fineDutyPermille : -fineDutyPermille;
+                    }
                     decision.state = AutoYawState::Acquiring;
                 } else {
                     settled = opticalAligned;
-                    if (!opticalAligned) duty = error > 0 ? fineDutyPermille : -fineDutyPermille;
+                    if (!opticalAligned) {
+                        duty = error > 0 ? fineDutyPermille : -fineDutyPermille;
+                    }
                 }
             }
             break;
-        case Direction::Unknown: break;
+        case Direction::Unknown:
+            break;
         }
     }
     mAligned = opticalAligned;
     if (mWaitingSinceMs && driveStartedAtMs) {
+        // Count a burst only after the wheel task actually writes nonzero PWM.
         mBurstStartedAtMs = *driveStartedAtMs;
         mWaitingSinceMs.reset();
         ++mBurstsStarted;
@@ -109,44 +120,64 @@ AutoYawDecision AutoYawControl::step(const light::Sample* input, std::uint32_t n
         mAlignedSinceMs.reset();
         mDisplacedSinceMs.reset();
     }
-    if (mAligned || duty || decision.state == AutoYawState::Acquiring)
+    if (mAligned || duty || decision.state == AutoYawState::Acquiring) {
         mLastUsableFrameAtMs = nowMs - oldestAge;
-    else mLastUsableFrameAtMs.reset();
+    } else {
+        mLastUsableFrameAtMs.reset();
+    }
 
     if (settled) {
         mDisplacedSinceMs.reset();
-        if (!mAlignedSinceMs) mAlignedSinceMs = nowMs;
+        if (!mAlignedSinceMs) {
+            mAlignedSinceMs = nowMs;
+        }
         if (nowMs - *mAlignedSinceMs >= alignmentDwellMs) {
             mAwaitingDisplacement = true;
             mBurstsStarted = 0;
             decision.state = AutoYawState::Aligned;
         }
-        if (!mUseYawRate) decision.state = AutoYawState::Aligned;
+        if (!mUseYawRate) {
+            decision.state = AutoYawState::Aligned;
+        }
         return decision;
     }
     mAlignedSinceMs.reset();
-    if (mAligned || (!duty && decision.state == AutoYawState::Inhibited)) mDisplacedSinceMs.reset();
+    if (mAligned || (!duty && decision.state == AutoYawState::Inhibited)) {
+        mDisplacedSinceMs.reset();
+    }
     if (!mBurstStartedAtMs && mBurstsStarted >= burstLimit) {
         mBudgetExhausted = true;
         return {AutoYawState::BudgetExhausted, {}};
     }
-    if (!duty) return decision;
+    if (!duty) {
+        return decision;
+    }
     decision.state = AutoYawState::Acquiring;
     if (mAwaitingDisplacement && !opticalAligned) {
-        if (!mDisplacedSinceMs) mDisplacedSinceMs = nowMs;
-        if (nowMs - *mDisplacedSinceMs < displacementDwellMs) return decision;
+        if (!mDisplacedSinceMs) {
+            mDisplacedSinceMs = nowMs;
+        }
+        if (nowMs - *mDisplacedSinceMs < displacementDwellMs) {
+            return decision;
+        }
         mAwaitingDisplacement = false;
         mDisplacedSinceMs.reset();
     }
-    if (mRestStartedAtMs && nowMs - *mRestStartedAtMs < restMs) return decision;
+    if (mRestStartedAtMs && nowMs - *mRestStartedAtMs < restMs) {
+        return decision;
+    }
     mRestStartedAtMs.reset();
-    if (!mBurstStartedAtMs && !mWaitingSinceMs) mWaitingSinceMs = nowMs;
+    if (!mBurstStartedAtMs && !mWaitingSinceMs) {
+        mWaitingSinceMs = nowMs;
+    }
 
     // Identify the pair by its latest timestamp but expire with its oldest sample.
-    const auto remainingMs = mBurstStartedAtMs ? driveWindowMs - driveAge : powerWaitMs - (nowMs - *mWaitingSinceMs);
+    const auto remainingMs = mBurstStartedAtMs
+        ? driveWindowMs - driveAge
+        : powerWaitMs - (nowMs - *mWaitingSinceMs);
     const auto validForMs = newestAge + std::min(light::staleMs - oldestAge, remainingMs);
     decision.request = AutoYawRequest{static_cast<std::int16_t>(duty * rightYawDutySign),
-                                      nowMs - newestAge, validForMs, driveWindowMs};
+        nowMs - newestAge, validForMs, driveWindowMs};
     return decision;
 }
 
@@ -161,21 +192,26 @@ std::optional<AutoPanelTargets> AutoPanelControl::step(const light::Sample* samp
     if (!sample || nowMs - sample->capturedAtMs >= lifetimeMs ||
         !sample->estimate.valid || !sample->estimate.frontUsable ||
         sample->estimate.coarseDirection != light::Direction::Front ||
-        mConfig.maximumElevationCdeg <= 0 || mConfig.elevationCdegPerPermille == 0) return std::nullopt;
+        mConfig.maximumElevationCdeg <= 0 || mConfig.elevationCdegPerPermille == 0) {
+        return std::nullopt;
+    }
 
     const int limit = mConfig.maximumElevationCdeg;
     const int error = std::clamp<int>(sample->estimate.verticalPermille, -1000, 1000) -
-                      mConfig.levelErrorPermille;
+        mConfig.levelErrorPermille;
     const int elevation = std::clamp(error * mConfig.elevationCdegPerPermille, -limit, limit);
-    if (!mElevationCdeg || std::abs(elevation - *mElevationCdeg) >= mConfig.targetDeadbandCdeg)
+    if (!mElevationCdeg || std::abs(elevation - *mElevationCdeg) >= mConfig.targetDeadbandCdeg) {
         mElevationCdeg = static_cast<std::int16_t>(elevation);
+    }
 
     std::array<std::int16_t, 2> angles{};
     for (unsigned i = 0; i < angles.size(); ++i) {
         const auto& limits = mConfig.panels.calibration[i];
-        if (limits.minimumAngleCdeg >= limits.maximumAngleCdeg) return std::nullopt;
+        if (limits.minimumAngleCdeg >= limits.maximumAngleCdeg) {
+            return std::nullopt;
+        }
         angles[i] = static_cast<std::int16_t>(std::clamp<int>(*mElevationCdeg + mConfig.mountingOffsetsCdeg[i],
-                                                          limits.minimumAngleCdeg, limits.maximumAngleCdeg));
+            limits.minimumAngleCdeg, limits.maximumAngleCdeg));
     }
     return AutoPanelTargets{angles[0], angles[1], sample->capturedAtMs, lifetimeMs};
 }

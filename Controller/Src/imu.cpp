@@ -29,17 +29,18 @@ QueueHandle_t sampleQueue;
 imu::Diagnostic latestDiag{"init", 0, 0, 0, 0, 0};
 std::uint32_t isrIrqCount{};
 
-void publishDiag(const imu::Diagnostic &diag) {
+void publishDiag(const imu::Diagnostic& diag) {
     taskENTER_CRITICAL();
     latestDiag = diag;
     latestDiag.irqCount = isrIrqCount;
     taskEXIT_CRITICAL();
 }
 
-void readFrames(std::uint32_t &sequence, imu::Diagnostic &diag) {
+void readFrames(std::uint32_t& sequence, imu::Diagnostic& diag) {
     constexpr unsigned maxConsecutiveFaults = 3U;
     auto lastFrameMs = HAL_GetTick();
     unsigned consecutiveFaults = 0U;
+    // Discard interrupt state from the previous run before accepting fresh timestamps.
     xTaskNotifyWait(0, 0, nullptr, 0);
     __HAL_GPIO_EXTI_CLEAR_IT(IMU_INT_Pin);
     HAL_NVIC_ClearPendingIRQ(IMU_INT_EXTI_IRQn);
@@ -89,7 +90,7 @@ void readFrames(std::uint32_t &sequence, imu::Diagnostic &diag) {
     publishDiag(diag);
 }
 
-void runImu(void *) {
+void runImu(void*) {
     std::uint32_t sequence{};
     imu::Diagnostic diag{"starting", 0, 0, 0, 0, 0};
     while (true) {
@@ -118,7 +119,7 @@ void init() {
     }
 }
 
-bool readLatest(Sample &sample) {
+bool readLatest(Sample& sample) {
     if (xQueuePeek(sampleQueue, &sample, 0) == pdPASS && HAL_GetTick() - sample.dataReadyMs < staleMs) {
         return true;
     }
@@ -126,7 +127,7 @@ bool readLatest(Sample &sample) {
     return false;
 }
 
-void getDiagnostic(Diagnostic &diag) {
+void getDiagnostic(Diagnostic& diag) {
     taskENTER_CRITICAL();
     diag = latestDiag;
     diag.irqCount = isrIrqCount;

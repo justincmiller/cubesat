@@ -33,10 +33,11 @@ inline constexpr int rightYawDutySign = 1;
 class AutoYawControl {
 public:
     explicit AutoYawControl(bool useYawRate = false) noexcept : mUseYawRate(useYawRate) {}
+
     void reset() noexcept;
     [[nodiscard]] AutoYawDecision step(const light::Sample* input, std::uint32_t nowMs,
-                                       std::optional<std::uint32_t> driveStartedAtMs,
-                                       const YawRateSample* yawRate = nullptr) noexcept;
+        std::optional<std::uint32_t> driveStartedAtMs,
+        const YawRateSample* yawRate = nullptr) noexcept;
 
 private:
     bool mUseYawRate;

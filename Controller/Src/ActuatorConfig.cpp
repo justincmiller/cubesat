@@ -23,4 +23,4 @@ Config calibratedConfig() noexcept {
     config.power.maximumActivityMs = {cubeSatLink::manualCommandTimeoutMs + 2500U, 1500, 1500};
     return config;
 }
-}
+} // namespace actuators

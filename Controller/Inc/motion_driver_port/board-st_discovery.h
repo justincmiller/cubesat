@@ -6,9 +6,9 @@ extern "C" {
 #endif
 
 int Sensors_I2C_WriteRegister(unsigned char address, unsigned char reg,
-                              unsigned short length, const unsigned char *data);
+    unsigned short length, const unsigned char *data);
 int Sensors_I2C_ReadRegister(unsigned char address, unsigned char reg,
-                             unsigned short length, unsigned char *data);
+    unsigned short length, unsigned char *data);
 void mdelay(unsigned long milliseconds);
 void get_tick_count(unsigned long *milliseconds);
 

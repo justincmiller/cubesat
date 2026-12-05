@@ -20,27 +20,22 @@
 
 namespace {
 
-/* ensure payloads can be safely copied */
 static_assert(
     std::is_trivially_copyable_v<cubeSatLink::CommandPayload>,
-    "CommandPayload must be trivially copyable for wire deserialization"
-);
+    "CommandPayload must be trivially copyable for wire deserialization");
 static_assert(
     std::is_trivially_copyable_v<cubeSatLink::TelemetryPayload>,
-    "TelemetryPayload must be trivially copyable for mailbox storage"
-);
+    "TelemetryPayload must be trivially copyable for mailbox storage");
 static_assert(std::is_trivially_copyable_v<commsTask::ReceivedCommand>);
 
-/* Communication Parameters */
-constexpr std::size_t commsStackWords     = 512U; // Number of words for the Communications Stack
-constexpr UBaseType_t commsPriority       = static_cast<UBaseType_t>(osPriorityNormal); // Priority of the Communications Task
-constexpr UBaseType_t cmdQueueLength      = 16U; // Length of the Command Queue
-constexpr std::size_t maxPacketsPerCycle  = 8U; // Maximum number of packets to process per cycle
+constexpr std::size_t commsStackWords = 512U;
+constexpr UBaseType_t commsPriority = static_cast<UBaseType_t>(osPriorityNormal);
+constexpr UBaseType_t cmdQueueLength = 16U;
+constexpr std::size_t maxPacketsPerCycle = 8U;
 constexpr TickType_t activeTelemetryPeriodTicks = pdMS_TO_TICKS(200U);
 constexpr TickType_t standbyTelemetryPeriodTicks = pdMS_TO_TICKS(1000U);
-constexpr TickType_t txTimeoutTicks       = pdMS_TO_TICKS(50U); // Timeout for Transmit operations
-constexpr std::uint32_t frameTimeoutTicks = pdMS_TO_TICKS(25U); // Timeout for Frame operations
-
+constexpr TickType_t txTimeoutTicks = pdMS_TO_TICKS(50U);
+constexpr std::uint32_t frameTimeoutTicks = pdMS_TO_TICKS(25U); // Maximum gap between bytes in a frame.
 
 // commsTask is the sole transmitter on gLink (USART6 / J18), so no internal TX mutex is needed.
 cubeSatLink::UartLink gLink{huart6, /*useTxMutex=*/false};
@@ -65,6 +60,7 @@ struct Reply {
     cubeSatLink::MsgType type{};
     std::array<std::uint8_t, cubeSatLink::actuatorStatusLength> bytes{};
 };
+
 constexpr unsigned replyQueueLength = 8;
 StaticQueue_t replyQueueControl{};
 std::uint8_t replyQueueStorage[replyQueueLength * sizeof(Reply)]{};
@@ -90,18 +86,19 @@ AtomicStats gStats{};
 
 // Sole-writer diagnostics cover telemetry and acknowledgements, including failed sends.
 // Keep RX/wake communication available irrespective of the actuator power budget.
-template<typename Payload>
+template <typename Payload>
 bool sendTracked(cubeSatLink::MsgType type, const Payload& payload) {
     gStats.uartTxAttempts.fetch_add(1U, std::memory_order_relaxed);
     gStats.uartTxRequestedBytes.fetch_add(sizeof(Payload) + cubeSatLink::headerLen + cubeSatLink::crcLen,
-                                             std::memory_order_relaxed);
+        std::memory_order_relaxed);
     gStats.uartTxBusy.store(true, std::memory_order_relaxed);
     const std::uint32_t started = HAL_GetTick();
     const bool sent = gLink.sendStruct(type, payload, txTimeoutTicks);
     const std::uint32_t elapsed = HAL_GetTick() - started;
     gStats.uartTxTotalMs.fetch_add(elapsed, std::memory_order_relaxed);
-    if (elapsed > gStats.uartTxMaxMs.load(std::memory_order_relaxed))
+    if (elapsed > gStats.uartTxMaxMs.load(std::memory_order_relaxed)) {
         gStats.uartTxMaxMs.store(elapsed, std::memory_order_relaxed);
+    }
     gStats.uartTxBusy.store(false, std::memory_order_relaxed);
     return sent;
 }
@@ -135,7 +132,7 @@ void handleDecodedPacket(const cubeSatLink::DecodedPacket& pkt) {
         return;
     }
 
-    // Non-blocking send so a slow consumer never stalls RX/TX comms.
+    // Timestamp at decode for expiry checks. A slow consumer must never block this task.
     const commsTask::ReceivedCommand received{cmd, HAL_GetTick()};
     if (xQueueSend(gCmdQueue, &received, 0U) == pdTRUE) {
         gStats.rxCmds.fetch_add(1U, std::memory_order_relaxed);
@@ -171,6 +168,7 @@ void waitAndDrainIncoming(TickType_t waitTicks) {
 }
 
 void serviceReplies() {
+    // Bound reply traffic so the task still services telemetry and RX each cycle.
     Reply reply{};
     for (unsigned i = 0; i < 4 && xQueueReceive(replyQueue, &reply, 0) == pdTRUE; ++i) {
         bool sent = false;
@@ -182,8 +180,11 @@ void serviceReplies() {
             cubeSatLink::CommandResultPayload payload{reply.bytes[0], reply.bytes[1]};
             sent = sendTracked(reply.type, payload);
         }
-        if (sent) gStats.txOk.fetch_add(1U, std::memory_order_relaxed);
-        else gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+        if (sent) {
+            gStats.txOk.fetch_add(1U, std::memory_order_relaxed);
+        } else {
+            gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+        }
     }
 }
 
@@ -259,35 +260,46 @@ bool publishTelemetry(const cubeSatLink::TelemetryPayload& telem) noexcept {
 }
 
 bool publishActuatorStatus(const cubeSatLink::ActuatorStatusPayload& status) noexcept {
-    if (!replyQueue) return false;
+    if (!replyQueue) {
+        return false;
+    }
     Reply reply{cubeSatLink::MsgType::ActuatorStatus, status};
     const bool queued = xQueueSend(replyQueue, &reply, 0) == pdTRUE;
-    if (!queued) gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    if (!queued) {
+        gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    }
     return queued;
 }
+
 bool publishCommandResult(std::uint8_t commandId, bool accepted) noexcept {
-    if (!replyQueue) return false;
-    Reply reply{}; reply.type = cubeSatLink::MsgType::CommandResult;
+    if (!replyQueue) {
+        return false;
+    }
+    Reply reply{};
+    reply.type = cubeSatLink::MsgType::CommandResult;
     reply.bytes[0] = commandId;
-    reply.bytes[1] = static_cast<std::uint8_t>(accepted ? cubeSatLink::Result::Accepted : cubeSatLink::Result::Rejected);
+    reply.bytes[1] = static_cast<std::uint8_t>(
+        accepted ? cubeSatLink::Result::Accepted : cubeSatLink::Result::Rejected);
     const bool queued = xQueueSend(replyQueue, &reply, 0) == pdTRUE;
-    if (!queued) gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    if (!queued) {
+        gStats.txFailed.fetch_add(1U, std::memory_order_relaxed);
+    }
     return queued;
 }
 
 Stats getStats() noexcept {
     Stats out{};
-    out.rxCmds         = gStats.rxCmds.load(std::memory_order_relaxed);
+    out.rxCmds = gStats.rxCmds.load(std::memory_order_relaxed);
     out.rxDroppedCmds = gStats.rxDroppedCmds.load(std::memory_order_relaxed);
     out.rxIgnoredPkts = gStats.rxIgnoredPkts.load(std::memory_order_relaxed);
-    out.txOk           = gStats.txOk.load(std::memory_order_relaxed);
-    out.txFailed       = gStats.txFailed.load(std::memory_order_relaxed);
+    out.txOk = gStats.txOk.load(std::memory_order_relaxed);
+    out.txFailed = gStats.txFailed.load(std::memory_order_relaxed);
     out.uartTxAttempts = gStats.uartTxAttempts.load(std::memory_order_relaxed);
     out.uartTxRequestedBytes = gStats.uartTxRequestedBytes.load(std::memory_order_relaxed);
     out.uartTxTotalMs = gStats.uartTxTotalMs.load(std::memory_order_relaxed);
     out.uartTxMaxMs = gStats.uartTxMaxMs.load(std::memory_order_relaxed);
     out.uartTxBusy = gStats.uartTxBusy.load(std::memory_order_relaxed);
-    out.uartErrors     = gLink.rxErrorCount();
+    out.uartErrors = gLink.rxErrorCount();
     if (gCommsTaskHandle != nullptr) {
         out.stackHighWaterWords =
             static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(gCommsTaskHandle));
@@ -306,8 +318,7 @@ extern "C" void CommsTask_Init(void) {
         cmdQueueLength,
         sizeof(commsTask::ReceivedCommand),
         gCmdQueueStorage,
-        &gCmdQueueCb
-    );
+        &gCmdQueueCb);
 
     replyQueue = xQueueCreateStatic(replyQueueLength, sizeof(Reply), replyQueueStorage, &replyQueueControl);
 
@@ -315,8 +326,7 @@ extern "C" void CommsTask_Init(void) {
         1U,
         sizeof(cubeSatLink::TelemetryPayload),
         gTelemMailboxStorage,
-        &gTelemMailboxCb
-    );
+        &gTelemMailboxCb);
 
     if (gCmdQueue == nullptr || gTelemMailbox == nullptr || replyQueue == nullptr) {
         Error_Handler();
@@ -333,8 +343,7 @@ extern "C" void CommsTask_Init(void) {
         nullptr,
         commsPriority,
         gCommsTaskStack,
-        &gCommsTaskCb
-    );
+        &gCommsTaskCb);
 
     if (gCommsTaskHandle == nullptr) {
         Error_Handler();

@@ -7,6 +7,7 @@ namespace panels {
 enum class Panel : std::uint8_t { Left, Right };
 enum class State : std::uint8_t { Disabled, Ready, Waiting, Moving, Holding, Fault };
 enum class Fault : std::uint8_t { None, Emergency, Driver, Power };
+
 struct Calibration {
     // Provisional geometry: neutral = 1500 us, +/-90 degrees = 500/2500 us.
     std::int16_t minimumAngleCdeg{-9000};
@@ -16,12 +17,14 @@ struct Calibration {
     std::uint16_t maximumPulseUs{2500};
     bool reversed{};
 };
+
 struct Config {
     std::array<Calibration, 2> calibration{Calibration{}, Calibration{-9000, 9000, 500, 1500, 2500, true}};
     std::uint16_t rampStepCdeg{200}; // per 20 ms cycle, provisional
-    std::uint32_t settlingMs{200}; // after final PWM change; not measured arrival
+    std::uint32_t settlingMs{200};   // after final PWM change; not measured arrival
     std::uint32_t maximumRequestMs{500};
 };
+
 struct Request {
     Panel panel{};
     std::int16_t targetAngleCdeg{};
@@ -29,6 +32,7 @@ struct Request {
     std::uint32_t validForMs{};
     std::uint32_t modeGeneration{};
 };
+
 struct Status {
     State state{State::Disabled};
     Fault fault{Fault::None};
@@ -40,6 +44,7 @@ struct Status {
     bool hardwareReady{};
     std::uint32_t modeGeneration{};
 };
+
 [[nodiscard]] bool validConfig(const Config& config) noexcept;
 [[nodiscard]] std::uint16_t pulseForAngle(const Calibration& calibration, std::int16_t angle) noexcept;
 
@@ -60,7 +65,9 @@ public:
     [[nodiscard]] bool clearFault() noexcept;
     [[nodiscard]] bool canClearFault() const noexcept;
     [[nodiscard]] bool enabled() const noexcept;
+
     [[nodiscard]] Status getStatus() const noexcept { return mStatus; }
+
 private:
     Panel mPanel;
     Config mConfig;
@@ -70,4 +77,4 @@ private:
     std::optional<std::uint32_t> mLastIssued;
     std::uint32_t mChangedAtMs{};
 };
-}
+} // namespace panels

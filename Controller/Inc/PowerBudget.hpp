@@ -7,13 +7,14 @@ enum class Load : unsigned { Wheel, LeftServo, RightServo, Count };
 constexpr unsigned loadCount = static_cast<unsigned>(Load::Count);
 enum class Policy : std::uint8_t { Staggered, CurrentBudget };
 enum class StartResult : std::uint8_t { Granted, Waiting, Denied };
+
 struct Config {
     static constexpr std::uint32_t supplyRatingMa = 3000;
     // All currents are upper bounds referred to the Waveshare 5 V output.
     // Used only by the optional CurrentBudget policy; not required for staggering.
-    std::uint32_t ceilingMa{}; // must be strictly below 3 A
-    std::uint32_t baselineMa{}; // STM32, sensors, servo holding, regulators, etc.
-    std::uint32_t esp32ReservedMa{}; // always reserved, including autonomous RF bursts
+    std::uint32_t ceilingMa{};                           // must be strictly below 3 A
+    std::uint32_t baselineMa{};                          // STM32, sensors, servo holding, regulators, etc.
+    std::uint32_t esp32ReservedMa{};                     // always reserved, including autonomous RF bursts
     std::array<std::uint32_t, loadCount> additionalMa{}; // include startup/stall
     std::array<std::uint32_t, loadCount> maximumActivityMs{1000, 1000, 1000};
     bool boundsVerified{};
@@ -21,6 +22,7 @@ struct Config {
     std::uint32_t interActivityGapMs{100}; // provisional settling gap after output stops
 };
 enum class Fault : std::uint8_t { None, ActivityTimeout };
+
 struct Status {
     bool configured{};
     bool motionAllowed{};
@@ -32,6 +34,7 @@ struct Status {
     Policy policy{Policy::Staggered};
     bool currentEstimateValid{};
 };
+
 // Pure policy. A single owner or external synchronization is required.
 class PowerBudget {
 public:
@@ -46,6 +49,7 @@ public:
     // Explicit recovery, with all loads stopped and motion inhibited; no automatic restart.
     [[nodiscard]] bool clearFault() noexcept;
     [[nodiscard]] Status getStatus() const noexcept;
+
 private:
     Config mConfig;
     Status mStatus{};

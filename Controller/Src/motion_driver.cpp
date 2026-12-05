@@ -26,8 +26,8 @@ constexpr unsigned char motionSensors = INV_XYZ_ACCEL | INV_XYZ_GYRO;
 
 constexpr bool useDmp = CUBESAT_IMU_DMP;
 constexpr unsigned short dmpFeatures = DMP_FEATURE_6X_LP_QUAT | DMP_FEATURE_TAP |
-                                        DMP_FEATURE_SEND_RAW_ACCEL | DMP_FEATURE_SEND_RAW_GYRO |
-                                        DMP_FEATURE_GYRO_CAL;
+    DMP_FEATURE_SEND_RAW_ACCEL | DMP_FEATURE_SEND_RAW_GYRO |
+    DMP_FEATURE_GYRO_CAL;
 constexpr unsigned short sensorAxisOrientation = 0 | (1 << 3) | (2 << 6);
 // Six signed 16-bit motion values, plus four Q30 components and gesture bytes in DMP mode.
 constexpr auto packetBytes = useDmp ? 32U : 12U;
@@ -48,13 +48,13 @@ int checkTransfer(HAL_StatusTypeDef status) {
     return 0;
 }
 
-bool findSensor(imu::Diagnostic &diag) {
+bool findSensor(imu::Diagnostic& diag) {
     diag.whoAmI68 = 0;
     diag.whoAmI69 = 0;
     for (const auto address : imuAddresses) {
         unsigned char id{};
         if (HAL_I2C_Mem_Read(&hi2c1, static_cast<std::uint16_t>(address << 1), whoAmIReg,
-                             I2C_MEMADD_SIZE_8BIT, &id, 1, i2cTimeoutMs) == HAL_OK) {
+                I2C_MEMADD_SIZE_8BIT, &id, 1, i2cTimeoutMs) == HAL_OK) {
             if (address == 0x68) {
                 diag.whoAmI68 = id;
             } else {
@@ -81,6 +81,7 @@ void recoverI2cBus() {
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8 | GPIO_PIN_9, GPIO_PIN_SET);
     HAL_GPIO_Init(GPIOB, &gpio);
 
+    // An interrupted transfer can leave the sensor holding SDA low. Pulse SCL to release it.
     for (int i = 0; i < 9; ++i) {
         if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9) == GPIO_PIN_SET) {
             break;
@@ -106,16 +107,16 @@ void recoverI2cBus() {
 } // namespace
 
 extern "C" int Sensors_I2C_WriteRegister(unsigned char address, unsigned char reg,
-                                         unsigned short length, const unsigned char *data) {
+    unsigned short length, const unsigned char* data) {
     // The HAL's blocking write API accepts a mutable pointer and only reads the buffer.
     return checkTransfer(HAL_I2C_Mem_Write(&hi2c1, halAddress(address), reg, I2C_MEMADD_SIZE_8BIT,
-                                          const_cast<unsigned char *>(data), length, i2cTimeoutMs));
+        const_cast<unsigned char*>(data), length, i2cTimeoutMs));
 }
 
 extern "C" int Sensors_I2C_ReadRegister(unsigned char address, unsigned char reg,
-                                        unsigned short length, unsigned char *data) {
+    unsigned short length, unsigned char* data) {
     return checkTransfer(HAL_I2C_Mem_Read(&hi2c1, halAddress(address), reg, I2C_MEMADD_SIZE_8BIT,
-                                         data, length, i2cTimeoutMs));
+        data, length, i2cTimeoutMs));
 }
 
 extern "C" void mdelay(unsigned long milliseconds) {
@@ -125,13 +126,13 @@ extern "C" void mdelay(unsigned long milliseconds) {
     }
 }
 
-extern "C" void get_tick_count(unsigned long *milliseconds) {
+extern "C" void get_tick_count(unsigned long* milliseconds) {
     *milliseconds = HAL_GetTick();
 }
 
 namespace imu::motionDriver {
 
-bool start(Diagnostic &diag) {
+bool start(Diagnostic& diag) {
     busFailed = false;
     diag.i2cError = 0;
     diag.driverCode = 0;
@@ -166,14 +167,14 @@ bool start(Diagnostic &diag) {
         return false;
     }
     busFailed = false;
-    // The legacy polarity setter changes its cache only. apply it to the pin.
+    // The legacy polarity setter changes only its cache. Write the pin configuration to the sensor.
     if (Sensors_I2C_WriteRegister(legacyAddress, intPinCfgReg, 1, &intPushPullActiveHighPulse) != 0) {
         vTaskDelay(pdMS_TO_TICKS(10));
         busFailed = false;
         if (Sensors_I2C_WriteRegister(legacyAddress, intPinCfgReg, 1, &intPushPullActiveHighPulse) != 0) {
             diag.stage = HAL_I2C_IsDeviceReady(&hi2c1, halAddress(legacyAddress), 2, i2cTimeoutMs) == HAL_OK
-                             ? "int_cfg_reg"
-                             : "int_cfg_lost";
+                ? "int_cfg_reg"
+                : "int_cfg_lost";
             diag.driverCode = -1;
             diag.i2cError = HAL_I2C_GetError(&hi2c1);
             return false;
@@ -218,7 +219,7 @@ bool start(Diagnostic &diag) {
     return true;
 }
 
-ReadResult readNewest(Sample &sample, Diagnostic &diag) {
+ReadResult readNewest(Sample& sample, Diagnostic& diag) {
     busFailed = false;
     // An IRQ can arrive with no complete packet, and DMP 6.12 also reports empty as an error.
     unsigned char count[2]{};
@@ -245,7 +246,7 @@ ReadResult readNewest(Sample &sample, Diagnostic &diag) {
             short sensors{};
             constexpr auto expected = motionSensors | INV_WXYZ_QUAT;
             if ((diag.driverCode = dmp_read_fifo(sample.gyroCounts.data(), sample.accelCounts.data(),
-                                                 quat, &driverReadMs, &sensors, &more)) != 0 ||
+                    quat, &driverReadMs, &sensors, &more)) != 0 ||
                 (sensors & expected) != expected) {
                 diag.stage = "dmp_read_fail";
                 diag.i2cError = HAL_I2C_GetError(&hi2c1);
@@ -257,7 +258,7 @@ ReadResult readNewest(Sample &sample, Diagnostic &diag) {
         } else {
             unsigned char sensors{};
             if ((diag.driverCode = mpu_read_fifo(sample.gyroCounts.data(), sample.accelCounts.data(),
-                                                 &driverReadMs, &sensors, &more)) != 0 ||
+                    &driverReadMs, &sensors, &more)) != 0 ||
                 (sensors & motionSensors) != motionSensors) {
                 diag.stage = "raw_read_fail";
                 diag.i2cError = HAL_I2C_GetError(&hi2c1);

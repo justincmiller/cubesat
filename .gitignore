@@ -1,10 +1,24 @@
-# CMake build output
+# Build directories
 /build/
 /ESP32_CubeSat/build/
-/ESP32_groundstation/build
+/ESP32_groundstation/build/
+
+# In-source STM32 builds and firmware exports
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/compile_commands.json
+/build.ninja
+/.ninja_deps
+/.ninja_log
+/cubesat-rtos.elf
+/cubesat-rtos.map
+/cubesat-rtos.bin
+/cubesat-rtos.hex
 
 # Generated Python and ESP-IDF files
 __pycache__/
+*.pyc
 sdkconfig.old
 
 # Local CMake preset overrides

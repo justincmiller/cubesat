@@ -70,7 +70,7 @@ struct Stats {
 /**
  * @brief Pops the next incoming command from the RX command queue.
  * @param timeoutTicks Maximum FreeRTOS ticks to wait if the queue is empty (0 = non-blocking).
- * @return The next CommandPayload, or std::nullopt if none was available before timeout.
+ * @return The command and its decode timestamp, or std::nullopt if the wait expires.
  */
 [[nodiscard]] std::optional<ReceivedCommand> receiveCommand(
     TickType_t timeoutTicks = 0U

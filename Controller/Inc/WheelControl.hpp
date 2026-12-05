@@ -15,10 +15,12 @@ public:
     void discard() noexcept;
     void latchFault(Fault fault) noexcept;
     [[nodiscard]] bool clearFault() noexcept;
+
     [[nodiscard]] bool enabled() const noexcept { return mEnabled; }
     [[nodiscard]] Status getStatus() const noexcept { return mStatus; }
     void setWaitingForPower(bool waiting) noexcept { mStatus.waitingForPower = waiting; }
     void setPowerDenied(bool denied) noexcept { mStatus.powerDenied = denied; }
+
 private:
     Config mConfig;
     Status mStatus{};
@@ -28,4 +30,4 @@ private:
     std::uint32_t mZeroSince{};
     bool mSoftStopActive{false};
 };
-}
+} // namespace wheel

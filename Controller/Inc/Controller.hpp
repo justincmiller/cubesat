@@ -15,6 +15,7 @@ public:
         std::int16_t rollCdeg;
         std::int16_t pitchCdeg;
     };
+
     struct ManualYawSetpoint {
         std::int16_t dutyPermille;
         std::uint32_t receivedAtMs;
@@ -25,10 +26,12 @@ public:
     static constexpr std::uint32_t commandTimeoutMs = cubeSatLink::manualCommandTimeoutMs;
 
     [[nodiscard]] bool handleCommand(const cubeSatLink::CommandPayload& command,
-                                     std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept;
+        std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept;
     void enterSafe(std::uint32_t nowMs) noexcept;
     void cancelMotion(std::uint32_t nowMs) noexcept;
+
     [[nodiscard]] Mode getMode() const noexcept { return mMode; }
+
     [[nodiscard]] std::optional<ManualSetpoints> readManualSetpoints(std::uint32_t nowMs) noexcept;
     [[nodiscard]] std::optional<ManualYawSetpoint> readManualYaw(std::uint32_t nowMs) noexcept;
     // Generation is supplied by the supervisor when forwarding to the actuator task.

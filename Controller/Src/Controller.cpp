@@ -1,7 +1,7 @@
 #include "Controller.hpp"
 
 bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
-                               std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept {
+    std::uint32_t receivedAtMs, std::uint32_t nowMs) noexcept {
     expireCommands(nowMs);
     const std::uint32_t ageMs = nowMs - receivedAtMs;
     if (ageMs >= commandTimeoutMs) {
@@ -28,11 +28,15 @@ bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
     case cubeSatLink::CmdId::ManualYaw:
         if (!acceptsManual || command.arg0 != 0 ||
             command.arg1 < -cubeSatLink::manualYawLimitPermille ||
-            command.arg1 > cubeSatLink::manualYawLimitPermille) return false;
-        // Do not let delayed/repeated yaw commands replace a newer command.
+            command.arg1 > cubeSatLink::manualYawLimitPermille) {
+            return false;
+        }
+        // A stop can share the current command's decode tick. Other replacements must be newer.
         if (mManualYaw) {
             const auto previousAgeMs = nowMs - mManualYaw->receivedAtMs;
-            if (ageMs > previousAgeMs || (ageMs == previousAgeMs && command.arg1 != 0)) return false;
+            if (ageMs > previousAgeMs || (ageMs == previousAgeMs && command.arg1 != 0)) {
+                return false;
+            }
         }
         mManualYaw = ManualYawSetpoint{command.arg1, receivedAtMs, commandTimeoutMs};
         return true;
@@ -40,9 +44,13 @@ bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
         const unsigned i = command.arg0;
         if (!acceptsManual || i >= mManualPanels.size() ||
             command.arg1 < -cubeSatLink::manualPanelLimitCdeg || command.arg1 > cubeSatLink::manualPanelLimitCdeg ||
-            (mPanelLastIssued[i] && ageMs >= nowMs - *mPanelLastIssued[i])) return false;
+            (mPanelLastIssued[i] && ageMs >= nowMs - *mPanelLastIssued[i])) {
+            return false;
+        }
         mPanelLastIssued[i] = receivedAtMs;
-        mManualPanels[i] = panels::Request{static_cast<panels::Panel>(i), command.arg1, receivedAtMs, commandTimeoutMs, 0};
+        mManualPanels[i] = panels::Request{
+            static_cast<panels::Panel>(i), command.arg1, receivedAtMs, commandTimeoutMs, 0
+        };
         return true;
     }
     case cubeSatLink::CmdId::StopMotion:
@@ -61,9 +69,14 @@ std::optional<Controller::ManualSetpoints> Controller::readManualSetpoints(std::
 }
 
 void Controller::expireCommands(std::uint32_t nowMs) noexcept {
-    for (auto& panel : mManualPanels)
-        if (panel && nowMs - panel->issuedAtMs >= panel->validForMs) panel.reset();
-    if (mManualYaw && nowMs - mManualYaw->receivedAtMs >= mManualYaw->validForMs) mManualYaw.reset();
+    for (auto& panel : mManualPanels) {
+        if (panel && nowMs - panel->issuedAtMs >= panel->validForMs) {
+            panel.reset();
+        }
+    }
+    if (mManualYaw && nowMs - mManualYaw->receivedAtMs >= mManualYaw->validForMs) {
+        mManualYaw.reset();
+    }
     if (mManualSetpoints && nowMs - mManualReceivedAtMs >= commandTimeoutMs) {
         mManualSetpoints.reset();
     }
@@ -101,7 +114,9 @@ void Controller::cancelMotion(std::uint32_t nowMs) noexcept {
     mManualYaw.reset();
     mManualPanels = {};
     mPanelLastIssued = {};
-    if (mMode == Mode::Manual) mManualEntryMs = nowMs;
+    if (mMode == Mode::Manual) {
+        mManualEntryMs = nowMs;
+    }
 }
 
 std::optional<Controller::ManualYawSetpoint> Controller::readManualYaw(std::uint32_t nowMs) noexcept {
@@ -112,6 +127,8 @@ std::optional<Controller::ManualYawSetpoint> Controller::readManualYaw(std::uint
 std::optional<panels::Request> Controller::readManualPanel(panels::Panel panel, std::uint32_t nowMs) noexcept {
     expireCommands(nowMs);
     const auto i = static_cast<unsigned>(panel);
-    if (mMode != Mode::Manual || i >= mManualPanels.size()) return std::nullopt;
+    if (mMode != Mode::Manual || i >= mManualPanels.size()) {
+        return std::nullopt;
+    }
     return mManualPanels[i];
 }
