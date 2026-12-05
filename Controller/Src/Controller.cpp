@@ -8,12 +8,15 @@ bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
         return false;
     }
 
+    // Compare elapsed times so a clock wrap does not make an older command look fresh.
+    const bool acceptsManual = mMode == Mode::Manual &&
+        (!mManualEntryMs || ageMs < nowMs - *mManualEntryMs);
+
     switch (static_cast<cubeSatLink::CmdId>(command.cmdId)) {
     case cubeSatLink::CmdId::SetMode:
         return setMode(static_cast<Mode>(command.arg0), nowMs);
     case cubeSatLink::CmdId::ManualCtrl:
-        // Compare elapsed times so a clock wrap does not make an older command look fresh.
-        if (mMode != Mode::Manual || (mManualEntryMs && ageMs >= nowMs - *mManualEntryMs)) {
+        if (!acceptsManual) {
             return false;
         }
         mManualSetpoints = ManualSetpoints{static_cast<std::int16_t>(command.arg0), command.arg1};
@@ -23,10 +26,9 @@ bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
         // The communications task handles Ping in every mode.
         return false;
     case cubeSatLink::CmdId::ManualYaw:
-        if (mMode != Mode::Manual || command.arg0 != 0 ||
+        if (!acceptsManual || command.arg0 != 0 ||
             command.arg1 < -cubeSatLink::manualYawLimitPermille ||
-            command.arg1 > cubeSatLink::manualYawLimitPermille ||
-            (mManualEntryMs && ageMs >= nowMs - *mManualEntryMs)) return false;
+            command.arg1 > cubeSatLink::manualYawLimitPermille) return false;
         // Do not let delayed/repeated yaw commands replace a newer command.
         if (mManualYaw) {
             const auto previousAgeMs = nowMs - mManualYaw->receivedAtMs;
@@ -36,9 +38,8 @@ bool Controller::handleCommand(const cubeSatLink::CommandPayload& command,
         return true;
     case cubeSatLink::CmdId::ManualPanel: {
         const unsigned i = command.arg0;
-        if (mMode != Mode::Manual || i >= mManualPanels.size() ||
+        if (!acceptsManual || i >= mManualPanels.size() ||
             command.arg1 < -cubeSatLink::manualPanelLimitCdeg || command.arg1 > cubeSatLink::manualPanelLimitCdeg ||
-            (mManualEntryMs && ageMs >= nowMs - *mManualEntryMs) ||
             (mPanelLastIssued[i] && ageMs >= nowMs - *mPanelLastIssued[i])) return false;
         mPanelLastIssued[i] = receivedAtMs;
         mManualPanels[i] = panels::Request{static_cast<panels::Panel>(i), command.arg1, receivedAtMs, commandTimeoutMs, 0};
@@ -85,14 +86,8 @@ bool Controller::setMode(Mode requestedMode, std::uint32_t nowMs) noexcept {
 
     if (requestedMode != mMode) {
         mMode = requestedMode;
-        mManualSetpoints.reset();
-        mManualYaw.reset();
-        mManualPanels = {};
-        mPanelLastIssued = {};
         mManualEntryMs.reset();
-        if (mMode == Mode::Manual) {
-            mManualEntryMs = nowMs;
-        }
+        cancelMotion(nowMs);
     }
     return true;
 }
@@ -102,7 +97,10 @@ void Controller::enterSafe(std::uint32_t nowMs) noexcept {
 }
 
 void Controller::cancelMotion(std::uint32_t nowMs) noexcept {
-    mManualSetpoints.reset(); mManualYaw.reset(); mManualPanels = {}; mPanelLastIssued = {};
+    mManualSetpoints.reset();
+    mManualYaw.reset();
+    mManualPanels = {};
+    mPanelLastIssued = {};
     if (mMode == Mode::Manual) mManualEntryMs = nowMs;
 }
 

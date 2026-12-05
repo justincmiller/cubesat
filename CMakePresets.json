@@ -6,8 +6,11 @@
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
-		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
+                "CUBESAT_ROLE": "CONTROLLER",
+                "CUBESAT_MOTION_DRIVER_DIR": "",
+                "CUBESAT_LIGHT_TOP": "OFF"
             }
         },
         {
@@ -15,6 +18,14 @@
             "inherits": "default",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "DebugImu",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "CUBESAT_MOTION_DRIVER_DIR": "${sourceDir}/Middlewares/Third_Party/MotionDriver",
+                "CUBESAT_IMU_DMP": "ON"
             }
         },
         {
@@ -37,6 +48,10 @@
         {
             "name": "Debug",
             "configurePreset": "Debug"
+        },
+        {
+            "name": "DebugImu",
+            "configurePreset": "DebugImu"
         },
         {
             "name": "Release",

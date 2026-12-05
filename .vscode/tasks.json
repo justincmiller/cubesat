@@ -6,10 +6,7 @@
             "type": "process",
             "command": "cmake",
             "args": [
-                "--preset", "Debug",
-                "-B", "${workspaceFolder}/build/DebugImu",
-                "-DCUBESAT_ROLE=CONTROLLER",
-                "-DCUBESAT_MOTION_DRIVER_DIR=${workspaceFolder}/Middlewares/Third_Party/MotionDriver"
+                "--preset", "DebugImu"
             ],
             "options": { "cwd": "${workspaceFolder}" },
             "problemMatcher": [],
@@ -19,7 +16,7 @@
             "label": "Build STM32 Controller (IMU Debug)",
             "type": "process",
             "command": "cmake",
-            "args": ["--build", "${workspaceFolder}/build/DebugImu"],
+            "args": ["--build", "--preset", "DebugImu"],
             "options": { "cwd": "${workspaceFolder}" },
             "dependsOn": "Configure STM32 Controller (IMU Debug)",
             "problemMatcher": ["$gcc"],

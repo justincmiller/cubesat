@@ -41,6 +41,15 @@ cmake --build --preset Debug
 ```
 For an optimized build, replace `Debug` with `Release`. Output ELF: `build/Debug/cubesat-rtos.elf` (or `build/Release/cubesat-rtos.elf`).
 
+The `DebugImu` preset builds with the bundled MotionDriver 6.12 and DMP enabled. It also drives the VS Code IMU build and flash tasks.
+
+```sh
+cmake --preset DebugImu
+cmake --build --preset DebugImu
+```
+
+For an explicit configuration of the same build, use the commands below.
+
 With **IMU (MotionDriver 6.12 DMP)** enabled (`CUBESAT_IMU_DMP` defaults to `ON` when `CUBESAT_MOTION_DRIVER_DIR` is set):
 ```sh
 cmake --preset Debug -B build/DebugImu \
@@ -54,6 +63,8 @@ Optional flags:
 - `-DCUBESAT_IMU_DMP=OFF` — use raw IMU FIFO instead of DMP quaternions
 - `-DCUBESAT_LIGHT_TOP=ON` — enable the optional top LDR channel (`PC4`)
 
+To try either option, use a separate directory with `-B <directory>` and build it with `cmake --build <directory>`.
+
 ### 2. Ground Station (`GroundStation`)
 
 ```sh
@@ -64,6 +75,8 @@ Output ELF: `build/GroundStation/cubesat-rtos.elf`.
 
 ### 3. ESP32 Firmware (`ESP32_CubeSat` / `ESP32_groundstation`)
 This project uses two ESP32s as UART-to-Wi-Fi bridges, allowing the Controller and Ground Station to communicate over 2.4 GHz Wi-Fi (`CubeSat_UDP_AP`, `192.168.4.1`, UDP port `8888`). Wire each ESP32's `UART2` (`GPIO17` TX / `GPIO16` RX, `115200 8N1`) to the corresponding Nucleo's `USART6` (`PA11` TX / `PA12` RX) with TX/RX crossed and a shared GND.
+
+On the Controller shield, leave J18 pin 2 disconnected and power the ESP32 separately. [CubeSat bridge](ESP32_CubeSat/README.md) · [Ground Station bridge](ESP32_groundstation/README.md)
 
 To build and flash the ESP32s, use the following commands with only the target ESP32 connected to your system. To use a specific serial port, add `-p <port>` to the `idf.py flash` command.
 
@@ -96,6 +109,9 @@ Compiles and runs all 17 host test executables under `build/` (pass `--compiler 
 - **Ground Station Nucleo CLI:** Connect a serial terminal to the Ground Station Nucleo's `USART2` virtual COM port (`115200 8N1`). Key commands include `help`, `ping`, `mode <0|1|2|3>` (`0=Safe`, `1=Auto`, `2=Manual`, `3=Hibernation`), `yaw <-1000..1000>`, `panel <left|right> <-90..90>`, `status`, `stop`, `estop`, `recover`, `stats`, `logs`, and display modes (`live`, `cmd`, `silent`).
 - **Direct Laptop UDP Remote:** Join the `CubeSat_UDP_AP` Wi-Fi network and run `python3 tools/cubesat_remote.py` (supports `--check` for a round-trip link diagnostic without commanding motion, and `--keys` on Windows for keyboard yaw control).
 - **Two-Nucleo Bench Direct Wire:** For a wired test without ESP32s, connect the Controller and Ground Station `USART6` pins (`PA11` TX / `PA12` RX) with TX/RX crossed and a shared GND.
+
+On the Ground Station, `logs all` shows up to 512 recent telemetry packets, about 102 seconds at the nominal active rate. For longer recordings, enable session logging in your serial terminal while the console is in `live` mode.
+
 ---
 
 ## AI-Assisted Development Disclosure

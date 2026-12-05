@@ -1,7 +1,6 @@
 #pragma once
 #include "Controller.hpp"
-#include "AutoYawControl.hpp"
-#include "AutoPanelControl.hpp"
+#include "AutoControl.hpp"
 #include "panel_task.h"
 #include "wheel_task.h"
 #include "power_guard.h"

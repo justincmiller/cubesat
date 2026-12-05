@@ -147,11 +147,11 @@ void checkPanelConsole() {
     assert(commands[1].arg0 == 1 && commands[1].arg1 == -1500);
     assert(commands[2].arg0 == 0 && commands[2].arg1 == 0);
     commands.clear();
-    deliver("panel left 46\npanel right -46\npanel both 1\npanel left nope\npanel left 1.5\npanel left\npanel left 1 extra\n");
+    deliver("panel left 91\npanel right -91\npanel both 1\npanel left nope\npanel left 1.5\npanel left\npanel left 1 extra\n");
     drainAll(); assert(commands.empty());
-    deliver("panel left 99999999999999999999999999\npanel left -45\npanel right 45\n");
+    deliver("panel left 99999999999999999999999999\npanel left -90\npanel right 90\n");
     drainAll(); checkCommands({CmdId::ManualPanel, CmdId::ManualPanel});
-    assert(commands[0].arg1 == -4500 && commands[1].arg1 == 4500);
+    assert(commands[0].arg1 == -9000 && commands[1].arg1 == 9000);
 }
 void checkSupervisorConsole() {
     startConsole();
@@ -250,7 +250,6 @@ void checkCommandHistory() {
 void checkSingleLineTelemetryAndLogs() {
     startConsole();
     assert(!gConsoleState.telemLineActive);
-    static_assert(telemLogCapacity == 2048U);
 
     // First telemetry packet prints with auto-wrap disabled and without moving cursor up.
     consoleTx.clear();
@@ -292,39 +291,54 @@ void checkSingleLineTelemetryAndLogs() {
     assert(!gConsoleState.telemLineActive);
     assert(consoleTx.find("\r\x1b[2K\x1b[1A\r\x1b[2K> ping\r\n") != std::string::npos);
 
-    // Verify large log buffer capacity, default count, logs all, logs <n>, and wraparound.
+    // Fill the ring and overwrite the first ten entries.
     startConsole();
-    for (std::uint32_t i = 0U; i < telemLogCapacity + 10U; ++i) {
+    constexpr auto overwrittenCount = 10U;
+    constexpr auto totalEntries = telemLogCapacity + overwrittenCount;
+    for (std::uint32_t i = 0U; i < totalEntries; ++i) {
         nextTelem = cubeSatLink::TelemetryPayload{};
         nextTelem->yawCdeg = static_cast<std::int16_t>(i & 0x7FFFU);
         drainLinkRx(gConsoleState);
     }
     assert(gConsoleState.logCount == telemLogCapacity);
-    assert(gConsoleState.logSeq == telemLogCapacity + 10U);
+    assert(gConsoleState.logSeq == totalEntries);
+
+    const auto storedCount = std::to_string(telemLogCapacity) + " stored";
+    const auto logLabel = [](std::size_t sequence) { return "[#" + std::to_string(sequence) + " "; };
 
     consoleTx.clear();
     deliver("logs\r\n");
     drainAll();
-    assert(consoleTx.find("showing last 32 of 2048 stored") != std::string::npos);
-    assert(consoleTx.find("[#2027 ") != std::string::npos);
-    assert(consoleTx.find("[#2058 ") != std::string::npos);
-    assert(consoleTx.find("[#2026 ") == std::string::npos);
+    assert(consoleTx.find("showing last " + std::to_string(defaultLogPrintCount) + " of " + storedCount) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries - defaultLogPrintCount + 1U)) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries)) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries - defaultLogPrintCount)) == std::string::npos);
 
     consoleTx.clear();
     deliver("logs 5\r\n");
     drainAll();
-    assert(consoleTx.find("showing last 5 of 2048 stored") != std::string::npos);
-    assert(consoleTx.find("[#2054 ") != std::string::npos);
-    assert(consoleTx.find("[#2058 ") != std::string::npos);
-    assert(consoleTx.find("[#2053 ") == std::string::npos);
+    assert(consoleTx.find("showing last 5 of " + storedCount) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries - 4U)) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries)) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries - 5U)) == std::string::npos);
 
     consoleTx.clear();
     deliver("logs all\r\n");
     drainAll();
-    assert(consoleTx.find("Telemetry Logs (showing 2048 of 2048 stored):") != std::string::npos);
-    assert(consoleTx.find("[#11 ") != std::string::npos);
-    assert(consoleTx.find("[#2058 ") != std::string::npos);
-    assert(consoleTx.find("[#10 ") == std::string::npos);
+    assert(consoleTx.find("Telemetry Logs (showing " + std::to_string(telemLogCapacity) + " of " + storedCount + "):") != std::string::npos);
+    assert(consoleTx.find(logLabel(overwrittenCount + 1U)) != std::string::npos);
+    assert(consoleTx.find(logLabel(totalEntries)) != std::string::npos);
+    assert(consoleTx.find(logLabel(overwrittenCount)) == std::string::npos);
+
+    startConsole();
+    consoleTx.clear();
+    deliver("\x1b[A\r\n"); // Up after restart must not recall the previous command.
+    drainAll();
+    assert(consoleTx.find("Telemetry Logs") == std::string::npos);
+    assert(consoleTx.find("No telemetry logs stored.") == std::string::npos);
+    deliver("logs all\r\n");
+    drainAll();
+    assert(consoleTx.find("No telemetry logs stored.") != std::string::npos);
 }
 } // namespace
 

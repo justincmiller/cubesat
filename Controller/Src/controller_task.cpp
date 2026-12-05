@@ -20,7 +20,6 @@
 
 #ifdef CUBESAT_IMU_ENABLED
 #include <cstdio>
-#include "ImuMath.hpp"
 #include "imu.h"
 #include "usart.h"
 #endif

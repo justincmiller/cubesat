@@ -1,6 +1,6 @@
 /**
  * @file ground_station.cpp
- * @brief Interactive UART2 console task for the Ground Station Nucleo (mirrors test_transceiver.py).
+ * @brief Interactive USART2 console task for the Ground Station Nucleo.
  */
 #include "ground_station.h"
 
@@ -21,7 +21,6 @@
 #include <cstring>
 #include <iterator>
 #include <string_view>
-#include <type_traits>
 
 namespace {
 
@@ -31,7 +30,7 @@ constexpr TickType_t    loopPeriod                = pdMS_TO_TICKS(20U);
 constexpr std::uint32_t ledDivisor                = 25U; // 25 * 20 ms = 500 ms heartbeat blink
 constexpr std::size_t   cmdLineMaxLen             = 96U;
 constexpr std::size_t   printBufLen               = 512U;
-constexpr std::size_t   telemLogCapacity          = 2048U;
+constexpr std::size_t   telemLogCapacity          = 512U;
 constexpr std::size_t   defaultLogPrintCount      = 32U;
 constexpr std::size_t   cmdHistoryCapacity        = 8U;
 constexpr UBaseType_t   consoleRxQueueLength      = 512U;
@@ -95,16 +94,31 @@ struct ConsoleState {
     bool          telemLineActive{false};
 };
 
-static_assert(std::is_trivially_copyable_v<ConsoleState>,
-              "ConsoleState must remain trivially copyable for in-place zeroing");
-
 // Keep large buffers off the task stack to prevent stack overflow during vsnprintf.
 ConsoleState gConsoleState{};
 char gPrintBuf[printBufLen]{};
 
 void resetConsoleState(ConsoleState& state) {
-    std::memset(&state, 0, sizeof(state));
     state.mode = PrintMode::Live;
+    // Reset the indices and lengths that make buffered entries visible.
+    state.logHead = 0;
+    state.logCount = 0;
+    state.logSeq = 0;
+    state.lineLen = 0;
+    state.historyHead = 0;
+    state.historyCount = 0;
+    state.historyOffset = 0;
+    state.savedLineLen = 0;
+    state.escState = 0;
+    state.discardLine = false;
+    state.ignoreLfAfterCr = false;
+    state.modePending = false;
+    state.pendingMode = 0;
+    state.modeSentTick = 0;
+    state.hasLastTelemTick = false;
+    state.lastTelemTick = 0;
+    state.lastTelemDtMs = 0;
+    state.telemLineActive = false;
 }
 
 void consoleWrite(const char* str, std::size_t len) {

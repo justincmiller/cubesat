@@ -3,6 +3,10 @@
 /ESP32_CubeSat/build/
 /ESP32_groundstation/build
 
+# Generated Python and ESP-IDF files
+__pycache__/
+sdkconfig.old
+
 # Local CMake preset overrides
 /CMakeUserPresets.json
 

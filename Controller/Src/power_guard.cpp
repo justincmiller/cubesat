@@ -12,7 +12,7 @@ void setMotionAllowed(bool allowed) {
     taskENTER_CRITICAL(); budget.setMotionAllowed(allowed); taskEXIT_CRITICAL();
 }
 bool tryStart(Load load) {
-    taskENTER_CRITICAL(); const bool ok = budget.tryStart(load, HAL_GetTick()); taskEXIT_CRITICAL(); return ok;
+    return requestStart(load) == StartResult::Granted;
 }
 StartResult requestStart(Load load) {
     taskENTER_CRITICAL(); const auto result = budget.requestStart(load, HAL_GetTick()); taskEXIT_CRITICAL(); return result;

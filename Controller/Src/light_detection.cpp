@@ -1,6 +1,6 @@
 #include "light_detection.h"
-#include "light_adc.h"
 #include "FreeRTOS.h"
+#include "adc.h"
 #include "main.h"
 #include "queue.h"
 #include "semphr.h"
@@ -21,8 +21,46 @@ SemaphoreHandle_t wakeSignal;
 bool active;
 std::uint32_t generation;
 static_assert(std::is_trivially_copyable_v<light::Sample>);
+
+alignas(4) light::Readings dmaBuffer;
+TaskHandle_t adcOwner;
+constexpr std::uint32_t adcComplete = 1, adcFault = 2;
+
+void notifyAdc(ADC_HandleTypeDef* adc, std::uint32_t flags) {
+    if (adc != &hadc1 || adcOwner == nullptr) return;
+    BaseType_t woken = pdFALSE;
+    xTaskNotifyFromISR(adcOwner, flags, eSetBits, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+void stopAdc() {
+    HAL_ADC_Stop_DMA(&hadc1);
+    HAL_NVIC_ClearPendingIRQ(DMA2_Stream0_IRQn);
+    HAL_NVIC_ClearPendingIRQ(ADC_IRQn);
+}
+
+bool acquireFrame(light::RawLightFrame& frame) {
+    std::uint32_t ignored;
+    xTaskNotifyWait(0, UINT32_MAX, &ignored, 0);
+    if (HAL_ADC_Start_DMA(&hadc1, reinterpret_cast<std::uint32_t*>(dmaBuffer.data()),
+                          light::ChannelCount) != HAL_OK) {
+        stopAdc();
+        return false;
+    }
+
+    std::uint32_t flags = 0;
+    const bool ready = xTaskNotifyWait(0, UINT32_MAX, &flags, pdMS_TO_TICKS(5)) == pdTRUE;
+    stopAdc();
+    frame = {};
+    if (!ready || flags != adcComplete || HAL_ADC_GetError(&hadc1) != HAL_ADC_ERROR_NONE) return false;
+    frame.counts = dmaBuffer;
+    frame.presentMask = CUBESAT_LIGHT_TOP ? 0xff : light::requiredChannels;
+    return true;
+}
+
 void run(void*) {
-    light::adc::init();
+    adcOwner = xTaskGetCurrentTaskHandle();
+    MX_ADC1_Init();
     light::LightProcessor processor;
     std::uint32_t sequence = 0, previousGeneration = UINT32_MAX;
     auto wake = xTaskGetTickCount();
@@ -42,9 +80,7 @@ void run(void*) {
         previousGeneration = epoch;
         light::Sample sample{};
         sample.capturedAtMs = HAL_GetTick();
-        const bool started = light::adc::startFrame();
-        const bool acquired = started && light::adc::finishFrame(sample.raw);
-        if (!started) light::adc::stop();
+        const bool acquired = acquireFrame(sample.raw);
         if (acquired) {
             sample.estimate = processor.process(sample.raw);
             sample.sequence = ++sequence;
@@ -80,4 +116,12 @@ bool readLatest(Sample& sample) {
     if (!ok) sample = {};
     return ok;
 }
+}
+
+extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc) {
+    notifyAdc(adc, adcComplete);
+}
+
+extern "C" void HAL_ADC_ErrorCallback(ADC_HandleTypeDef* adc) {
+    notifyAdc(adc, adcFault);
 }

@@ -12,11 +12,11 @@ constexpr Request request(Panel panel, int angle, std::uint32_t time, std::uint3
 void logic() {
     Config config;
     assert(validConfig(config));
-    assert(pulseForAngle(config.calibration[0], -4500) == 1000);
+    assert(pulseForAngle(config.calibration[0], -9000) == 500);
     assert(pulseForAngle(config.calibration[0], 0) == 1500);
-    assert(pulseForAngle(config.calibration[0], 4500) == 2000);
-    assert(pulseForAngle(config.calibration[1], -4500) == 2000);
-    assert(pulseForAngle(config.calibration[1], 4500) == 1000);
+    assert(pulseForAngle(config.calibration[0], 9000) == 2500);
+    assert(pulseForAngle(config.calibration[1], -9000) == 2500);
+    assert(pulseForAngle(config.calibration[1], 9000) == 500);
     auto invalid = config; invalid.calibration[0].minimumAngleCdeg = 0; assert(!validConfig(invalid));
     invalid = config; invalid.calibration[1].neutralPulseUs = 3000; assert(!validConfig(invalid));
     invalid = config; invalid.rampStepCdeg = 0; assert(!validConfig(invalid));
@@ -28,7 +28,8 @@ void logic() {
     assert(!control.submit(request(Panel::Left, 1000, 0), 0));
     control.setPermission(true, 1);
     assert(!control.submit(request(Panel::Right, 1000, 0), 0));
-    assert(!control.submit(request(Panel::Left, 4501, 0), 0));
+    assert(!control.submit(request(Panel::Left, -9001, 0), 0));
+    assert(!control.submit(request(Panel::Left, 9001, 0), 0));
     assert(!control.submit(request(Panel::Left, 0, 1), 0)); // future
     assert(!control.submit(request(Panel::Left, 0, 0, 2), 0));
     auto zeroLifetime = request(Panel::Left, 0, 0); zeroLifetime.validForMs = 0;
@@ -75,7 +76,8 @@ void controllerAndWire() {
     assert(!controller.handleCommand(left, 10, 11));
     assert(!controller.handleCommand(left, 12, 11));
     auto bad = left; bad.arg0 = 2; assert(!controller.handleCommand(bad, 11, 11));
-    bad = left; bad.arg1 = 4501; assert(!controller.handleCommand(bad, 11, 11));
+    bad = left; bad.arg1 = manualPanelLimitCdeg + 1; assert(!controller.handleCommand(bad, 11, 11));
+    bad.arg1 = -manualPanelLimitCdeg - 1; assert(!controller.handleCommand(bad, 11, 11));
     assert(controller.handleCommand(left, 11, 100));
     assert(!controller.handleCommand(left, 11, 100));
     assert(!controller.handleCommand(left, 9, 100));

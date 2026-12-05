@@ -17,15 +17,6 @@ bool PanelDriver::setPosition(panels::Panel panel, std::int16_t target) noexcept
     const auto i = static_cast<unsigned>(panel);
     output[i] = true; angle[i] = target; return true;
 }
-bool PanelDriver::setContinuousDrive(panels::Panel panel, std::int8_t direction) noexcept {
-    assert(criticalDepth);
-    if (failDriver) return false;
-    const auto i = static_cast<unsigned>(panel);
-    output[i] = true;
-    angle[i] = direction;
-    return true;
-}
-void PanelDriver::disableChannel(panels::Panel panel) noexcept { output[static_cast<unsigned>(panel)] = false; }
 void PanelDriver::disable() noexcept { output = {}; }
 
 namespace {

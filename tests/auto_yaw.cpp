@@ -1,4 +1,4 @@
-#include "AutoYawControl.hpp"
+#include "AutoControl.hpp"
 #include <cassert>
 
 int main() {

@@ -79,8 +79,7 @@ else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Controller/Src/PanelControl.cpp
         Controller/Src/Actuators.cpp
-        Controller/Src/AutoYawControl.cpp
-        Controller/Src/AutoPanelControl.cpp
+        Controller/Src/AutoControl.cpp
         Controller/Src/ActuatorConfig.cpp
         Controller/Src/PanelDriver.cpp
         Controller/Src/panel_task.cpp
@@ -91,7 +90,6 @@ else()
         Controller/Src/power_guard.cpp
         Controller/Src/LightProcessor.cpp
         Controller/Src/light_detection.cpp
-        Controller/Src/light_adc.cpp
         Controller/Src/Controller.cpp
         Controller/Src/controller_task.cpp
         Controller/Src/comms_task.cpp
@@ -136,7 +134,7 @@ if(CUBESAT_ROLE STREQUAL "CONTROLLER" AND CUBESAT_MOTION_DRIVER_DIR)
     target_link_libraries(cubesat_motion_driver PRIVATE stm32cubemx)
 
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CUBESAT_MOTION_DRIVER_DIR}")
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Controller/Src/imu.cpp Controller/Src/ImuMath.cpp Controller/Src/motion_driver.cpp)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Controller/Src/imu.cpp Controller/Src/motion_driver.cpp)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
         CUBESAT_IMU_ENABLED
         CUBESAT_IMU_DMP=$<BOOL:${CUBESAT_IMU_DMP}>

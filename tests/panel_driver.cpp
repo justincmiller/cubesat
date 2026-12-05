@@ -12,19 +12,20 @@ int main() {
     assert((GPIOA->MODER & (15U << 12U)) == (5U << 12U));
     assert(TIM3->CR1 & TIM_CR1_CEN);
     assert(!driver.setPosition(static_cast<panels::Panel>(2), 0));
-    assert(!driver.setPosition(panels::Panel::Left, 4501));
+    assert(!driver.setPosition(panels::Panel::Left, -9001));
+    assert(!driver.setPosition(panels::Panel::Left, 9001));
     assert(TIM3->CCER == 0);
     TIM3->EGR = 0;
-    assert(driver.setPosition(panels::Panel::Left, 4500));
-    assert(TIM3->CCR1 == 2000 && TIM3->CCER == TIM_CCER_CC1E);
+    assert(driver.setPosition(panels::Panel::Left, 9000));
+    assert(TIM3->CCR1 == 2500 && TIM3->CCER == TIM_CCER_CC1E);
     assert((GPIOA->AFR[0] & (15U << 24U)) == (2U << 24U));
     assert((GPIOA->MODER & (3U << 12U)) == (2U << 12U));
     assert(TIM3->EGR == 0); // no shared-frame reset while either servo holds
-    assert(driver.setPosition(panels::Panel::Right, 4500));
-    assert(TIM3->CCR2 == 1000 && TIM3->CCR1 == 2000);
+    assert(driver.setPosition(panels::Panel::Right, 9000));
+    assert(TIM3->CCR2 == 500 && TIM3->CCR1 == 2500);
     assert((GPIOA->AFR[0] & (15U << 28U)) == (2U << 28U));
     assert(TIM3->EGR == 0);
-    assert(driver.setPosition(panels::Panel::Left, -4500)); assert(TIM3->CCR1 == 1000);
+    assert(driver.setPosition(panels::Panel::Left, -9000)); assert(TIM3->CCR1 == 500);
     assert(driver.setPosition(panels::Panel::Right, 0)); assert(TIM3->CCR2 == 1500);
     Panel_DisableOutputs();
     assert(TIM3->CCER == 0 && TIM3->CCR1 == 0 && TIM3->CCR2 == 0);

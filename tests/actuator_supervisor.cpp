@@ -15,13 +15,6 @@ bool PanelDriver::init(const panels::Config& config) noexcept { mConfig = config
 bool PanelDriver::setPosition(panels::Panel panel, std::int16_t angle) noexcept {
     assert(criticalDepth); const auto i = static_cast<unsigned>(panel); panelOutput[i] = true; panelAngle[i] = angle; return true;
 }
-bool PanelDriver::setContinuousDrive(panels::Panel panel, std::int8_t direction) noexcept {
-    assert(criticalDepth);
-    if (direction < -1 || direction > 1) return false;
-    panelOutput[static_cast<unsigned>(panel)] = true;
-    return true;
-}
-void PanelDriver::disableChannel(panels::Panel panel) noexcept { panelOutput[static_cast<unsigned>(panel)] = false; }
 void PanelDriver::disable() noexcept { panelOutput = {}; }
 
 namespace {
@@ -29,11 +22,9 @@ using cubeSatLink::CmdId;
 using Mode = Controller::Mode;
 void reset() {
     taskCount = 0; testNowMs = 0;
-    auto config = actuators::calibratedConfig();
+    const auto config = actuators::calibratedConfig();
     assert(config.power.policy == power::Policy::Staggered && config.wheel.driver.enabled);
     assert(config.panels.calibration[1].reversed);
-    // This fixture exercises positional holding and staggered settling.
-    config.panels.calibration[0].mode = panels::Mode::Positional;
     power::init(config.power); wheel::init(config.wheel); panels::init(config.panels);
 }
 bool send(actuators::Supervisor& supervisor, CmdId id, std::uint32_t now, std::uint8_t arg0 = 0, std::int16_t arg1 = 0) {
@@ -58,12 +49,12 @@ void stopAndRecovery() {
     assert(send(supervisor, CmdId::ManualPanel, 61, 0, 1000));
     cycle(supervisor, 160); assert(panelOutput[0] && panelAngle[0] == 1000);
     assert(send(supervisor, CmdId::ManualPanel, 161, 0, 4000));
-    cycle(supervisor, 180); assert(panelAngle[0] == 1200);
+    cycle(supervisor, 180); assert(panelAngle[0] == 2000);
     assert(send(supervisor, CmdId::StopMotion, 181));
-    assert(panelOutput[0] && panelAngle[0] == 1200);
+    assert(panelOutput[0] && panelAngle[0] == 2000);
     cycle(supervisor, 200); assert(power::getStatus().activeMask == 2);
     cycle(supervisor, 380); assert(power::getStatus().activeMask == 0);
-    assert(panelAngle[0] == 1200 && panelOutput[0]);
+    assert(panelAngle[0] == 2000 && panelOutput[0]);
     assert(!send(supervisor, CmdId::ClearFaults, 381)); // Manual recovery refused
     assert(send(supervisor, CmdId::EmergencyDisable, 382));
     assert(!panelOutput[0] && !wheelOutput && controller.getMode() == Mode::Safe);

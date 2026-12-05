@@ -13,8 +13,8 @@ Config calibratedConfig() noexcept {
     config.wheel.rampStepPermille = 200;
     config.wheel.maximumRequestMs = cubeSatLink::manualCommandTimeoutMs;
     config.wheel.rampDownStepPermille = 10;
-    config.panels.calibration = {panels::Calibration{-9000, 9000, 500, 1500, 2500, false},
-                                 panels::Calibration{-9000, 9000, 500, 1500, 2500, true}};
+    config.panels.calibration.fill(panels::Calibration{-9000, 9000, 500, 1500, 2500, false});
+    config.panels.calibration[1].reversed = true;
     config.panels.rampStepCdeg = 1000;
     config.panels.settlingMs = 200;
     config.panels.maximumRequestMs = cubeSatLink::manualCommandTimeoutMs;

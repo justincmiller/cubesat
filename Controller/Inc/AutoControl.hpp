@@ -1,6 +1,10 @@
 #pragma once
 
+#include "PanelControl.hpp"
 #include "light_detection.h"
+
+#include <array>
+#include <cstdint>
 #include <optional>
 
 enum class AutoYawState : std::uint8_t { Inactive, Inhibited, Acquiring, Aligned, BudgetExhausted };
@@ -46,4 +50,31 @@ private:
     bool mAligned{};
     bool mAwaitingDisplacement{};
     bool mBudgetExhausted{};
+};
+
+struct AutoPanelConfig {
+    std::int16_t levelErrorPermille{};
+    std::int16_t elevationCdegPerPermille{};
+    std::int16_t maximumElevationCdeg{};
+    std::uint16_t targetDeadbandCdeg{};
+    std::array<std::int16_t, 2> mountingOffsetsCdeg{};
+    panels::Config panels;
+};
+
+struct AutoPanelTargets {
+    std::int16_t leftAngleCdeg;
+    std::int16_t rightAngleCdeg;
+    std::uint32_t capturedAtMs;
+    std::uint32_t validForMs;
+};
+
+class AutoPanelControl {
+public:
+    explicit AutoPanelControl(const AutoPanelConfig& config) noexcept;
+    void reset() noexcept;
+    [[nodiscard]] std::optional<AutoPanelTargets> step(const light::Sample* sample, std::uint32_t nowMs) noexcept;
+
+private:
+    AutoPanelConfig mConfig;
+    std::optional<std::int16_t> mElevationCdeg;
 };
